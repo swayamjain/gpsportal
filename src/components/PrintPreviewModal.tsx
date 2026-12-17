@@ -136,7 +136,7 @@ export function PrintPreviewModal({
 
             <Button variant="primary" size="sm" onClick={onPrint}>
               <Printer className="w-4 h-4" strokeWidth={1.75} />
-              Print / Save PDF
+              Print Text Only
             </Button>
           </div>
         </div>

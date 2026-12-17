@@ -36,18 +36,18 @@ export function PrintLetterheadSheet({
 
   return (
     <div className="a4-sheet flex flex-col justify-between overflow-hidden select-none">
-      {/* Full-page letterhead renders the unmodified sheet image behind the letter */}
+      {/* Full-page letterhead renders in preview, omitted when printing onto physical paper */}
       {letterheadMode === 'full_page' && letterheadHeaderUrl && (
         <img
           src={letterheadHeaderUrl}
           alt="Letterhead"
-          className="absolute inset-0 w-full h-full object-fill pointer-events-none"
+          className="no-print absolute inset-0 w-full h-full object-fill pointer-events-none"
         />
       )}
 
-      {/* Optional cropped header banner mode */}
+      {/* Optional cropped header banner mode: invisible in print so exact header gap stays intact */}
       {letterheadMode === 'header_banner' && letterheadHeaderUrl && (
-        <div className="w-full shrink-0 bg-white">
+        <div className="w-full shrink-0 bg-transparent print:invisible">
           <img
             src={letterheadHeaderUrl}
             alt="Letterhead header"
@@ -140,9 +140,9 @@ export function PrintLetterheadSheet({
         </div>
       </div>
 
-      {/* Footer border image only in header_banner mode */}
+      {/* Footer border image only in header_banner mode (preview only) */}
       {letterheadMode === 'header_banner' && letterheadFooterUrl && (
-        <div className="relative z-10 w-full shrink-0 bg-white mt-auto">
+        <div className="no-print relative z-10 w-full shrink-0 bg-white mt-auto">
           <img
             src={letterheadFooterUrl}
             alt="Letterhead footer"
