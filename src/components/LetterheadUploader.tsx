@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Upload, Camera, RotateCcw, Image as ImageIcon } from 'lucide-react';
+import { Upload, Camera, RotateCcw } from 'lucide-react';
 import { Button, Input, Modal } from '@/components/ui/primitives';
 import type { LetterheadMode } from '@/types/dispatch';
 import { cn } from '@/lib/utils';
@@ -163,7 +163,9 @@ export function LetterheadUploader({
                 className="max-h-full max-w-full object-contain"
               />
             ) : (
-              <ImageIcon className="w-4 h-4 text-[#71717a]" strokeWidth={1.75} />
+              <span className="text-[9px] font-mono-tabular text-[#a1a1aa] text-center leading-tight px-0.5">
+                BLANK A4
+              </span>
             )}
           </div>
           <div className="min-w-0">
@@ -174,7 +176,7 @@ export function LetterheadUploader({
               {dragging
                 ? 'Drop letterhead image here'
                 : isDefault
-                  ? `${subtitle} · Drag & drop image here`
+                  ? `${subtitle} · Drag & drop or Camera optional`
                   : 'Custom letterhead ready · Drag & drop to replace'}
             </div>
           </div>

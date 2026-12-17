@@ -79,6 +79,7 @@ export function BatchQueueView({
           internalCustomerName: sub.customerName,
           whatsappNumber: sub.whatsappNumber,
           status: sub.status,
+          paymentStatus: sub.paymentStatus,
           createdAt: sub.createdAt,
         });
       }
@@ -298,29 +299,36 @@ export function BatchQueueView({
                     </td>
                     <td className="py-2.5 px-3 text-[var(--text-secondary)]">
                       <div>{row.internalCustomerName}</div>
-                      <div className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
-                        +91 {row.whatsappNumber}
-                      </div>
+                      {row.whatsappNumber && (
+                        <div className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                          +91 {row.whatsappNumber}
+                        </div>
+                      )}
                     </td>
                     <td className="py-2.5 px-3 font-mono-tabular text-[12px] text-[var(--text-muted)] whitespace-nowrap">
                       {formatTimeShort(row.createdAt)}
                     </td>
                     <td className="py-2.5 px-3 text-right">
-                      <Badge
-                        variant={
-                          row.status === 'sent'
-                            ? 'active'
+                      <div className="inline-flex items-center gap-1.5">
+                        {row.paymentStatus === 'unpaid' && (
+                          <Badge variant="pending">Unpaid</Badge>
+                        )}
+                        <Badge
+                          variant={
+                            row.status === 'sent'
+                              ? 'active'
+                              : row.status === 'printed'
+                                ? 'neutral'
+                                : 'pending'
+                          }
+                        >
+                          {row.status === 'sent'
+                            ? 'Sent'
                             : row.status === 'printed'
-                              ? 'neutral'
-                              : 'pending'
-                        }
-                      >
-                        {row.status === 'sent'
-                          ? 'Sent'
-                          : row.status === 'printed'
-                            ? 'Printed'
-                            : 'Pending'}
-                      </Badge>
+                              ? 'Printed'
+                              : 'Pending'}
+                        </Badge>
+                      </div>
                     </td>
                   </tr>
                 ))}

@@ -1,22 +1,26 @@
 import type {
   DispatchDataStore,
+  KawardhaDeviceRecord,
   MillProfile,
+  PaymentStatus,
   PortalSettings,
   Submission,
   SubmissionStatus,
 } from '@/types/dispatch';
-import { createUuid } from '@/lib/utils';
+import { createUuid, normalizeVehicleNumber } from '@/lib/utils';
 
 const STORAGE_KEYS = {
   MILLS: 'gps_portal_mill_profiles_v1',
   SUBMISSIONS: 'gps_portal_submissions_v1',
   SETTINGS: 'gps_portal_settings_v1',
+  DEVICES: 'gps_portal_custom_devices_v1',
 } as const;
 
 const BASE = import.meta.env.BASE_URL || './';
 const joinBase = (p: string) => `${BASE.endsWith('/') ? BASE : `${BASE}/`}${p}`;
 
-export const DEFAULT_RICE_MILL_LETTERHEAD = joinBase('letterheads/rice-miller-default.jpg');
+/** Rice Miller defaults to a blank white A4 page with print-safe margins */
+export const DEFAULT_RICE_MILL_LETTERHEAD = '';
 export const DEFAULT_TRUCK_OWNER_LETTERHEAD = joinBase('letterheads/truck-owner-default.jpg');
 
 export const DEFAULT_SETTINGS: PortalSettings = {
@@ -53,12 +57,11 @@ function writeJson<T>(key: string, value: T): void {
 function migrateMillProfile(m: MillProfile): MillProfile {
   if (
     m.letterheadImageDataUrl === '/letterheads/rice-miller-header.jpg' ||
-    m.letterheadImageDataUrl === '/letterheads/rice-miller-default.jpg' ||
-    !m.letterheadImageDataUrl
+    m.letterheadImageDataUrl === '/letterheads/rice-miller-default.jpg'
   ) {
     return {
       ...m,
-      letterheadImageDataUrl: DEFAULT_RICE_MILL_LETTERHEAD,
+      letterheadImageDataUrl: '',
       letterheadFooterDataUrl: undefined,
       letterheadMode: 'full_page',
       topMarginMm: 74,
@@ -125,6 +128,15 @@ class LocalStorageDispatchStore implements DispatchDataStore {
     writeJson(STORAGE_KEYS.SUBMISSIONS, updated);
   }
 
+  async updateSubmissionPayment(id: string, paymentStatus: PaymentStatus): Promise<void> {
+    const all = await this.listSubmissions();
+    const paidAt = paymentStatus === 'paid' ? new Date().toISOString() : undefined;
+    const updated = all.map((s) =>
+      s.id === id ? { ...s, paymentStatus, ...(paidAt ? { paidAt } : {}) } : s
+    );
+    writeJson(STORAGE_KEYS.SUBMISSIONS, updated);
+  }
+
   async updateSubmissionsStatus(ids: string[], status: SubmissionStatus): Promise<void> {
     const idSet = new Set(ids);
     const all = await this.listSubmissions();
@@ -138,6 +150,29 @@ class LocalStorageDispatchStore implements DispatchDataStore {
       STORAGE_KEYS.SUBMISSIONS,
       all.filter((s) => s.id !== id)
     );
+  }
+
+  async listCustomDevices(): Promise<KawardhaDeviceRecord[]> {
+    return readJson<KawardhaDeviceRecord[]>(STORAGE_KEYS.DEVICES, []);
+  }
+
+  async upsertDevices(devices: KawardhaDeviceRecord[]): Promise<void> {
+    const existing = await this.listCustomDevices();
+    const next = [...existing];
+    for (const dev of devices) {
+      const veh = normalizeVehicleNumber(dev.vehicleNumber);
+      const imei = dev.trackingCode.trim().toUpperCase();
+      const filtered = next.filter((d) => {
+        const dVeh = normalizeVehicleNumber(d.vehicleNumber);
+        const dImei = d.trackingCode.trim().toUpperCase();
+        if (veh && dVeh === veh) return false;
+        if (imei && dImei === imei) return false;
+        return true;
+      });
+      next.length = 0;
+      next.push(dev, ...filtered);
+    }
+    writeJson(STORAGE_KEYS.DEVICES, next);
   }
 
   async getSettings(): Promise<PortalSettings> {
@@ -154,6 +189,7 @@ class LocalStorageDispatchStore implements DispatchDataStore {
     localStorage.removeItem(STORAGE_KEYS.MILLS);
     localStorage.removeItem(STORAGE_KEYS.SUBMISSIONS);
     localStorage.removeItem(STORAGE_KEYS.SETTINGS);
+    localStorage.removeItem(STORAGE_KEYS.DEVICES);
   }
 }
 
@@ -161,18 +197,20 @@ export const localDispatchStore: DispatchDataStore = new LocalStorageDispatchSto
 
 /** Export full backup JSON for zero-loss offline counter backup */
 export async function exportBackupPayload(store: DispatchDataStore): Promise<string> {
-  const [mills, submissions, settings] = await Promise.all([
+  const [mills, submissions, settings, customDevices] = await Promise.all([
     store.listMillProfiles(),
     store.listSubmissions(),
     store.getSettings(),
+    store.listCustomDevices(),
   ]);
   return JSON.stringify(
     {
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       mills,
       submissions,
       settings,
+      customDevices,
     },
     null,
     2
@@ -188,15 +226,20 @@ export async function restoreBackupPayload(
     mills?: MillProfile[];
     submissions?: Submission[];
     settings?: PortalSettings;
+    customDevices?: KawardhaDeviceRecord[];
   };
   const mills = Array.isArray(parsed.mills) ? parsed.mills : [];
   const submissions = Array.isArray(parsed.submissions) ? parsed.submissions : [];
+  const customDevices = Array.isArray(parsed.customDevices) ? parsed.customDevices : [];
 
   for (const m of mills) {
     await store.saveMillProfile(m);
   }
   for (const s of submissions) {
     await store.saveSubmission(s);
+  }
+  if (customDevices.length > 0) {
+    await store.upsertDevices(customDevices);
   }
   if (parsed.settings) {
     await store.saveSettings({ ...DEFAULT_SETTINGS, ...parsed.settings });
@@ -205,7 +248,7 @@ export async function restoreBackupPayload(
 }
 
 /**
- * Compresses uploaded letterhead photos on canvas (max 1240px wide JPEG @ 0.82 quality)
+ * Compresses uploaded letterhead photos on canvas (max 1100px wide JPEG @ 0.76 quality)
  * so multi-MB camera scans fit cleanly inside free-tier Firestore docs (<1 MB) and localStorage.
  */
 export function fileToDataUrl(file: File): Promise<string> {
@@ -244,7 +287,6 @@ export function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
-/** Generates realistic demo entries using actual Kawardha vehicles from DeviceDataList.xlsx */
 export function isDemoMillRecord(m: MillProfile): boolean {
   return Boolean(
     m.isDemo ||
@@ -281,6 +323,7 @@ export function isDemoSubmissionRecord(s: Submission): boolean {
   return false;
 }
 
+/** Generates realistic demo entries using actual Kawardha vehicles from DeviceDataList.xlsx */
 export function buildDemoSeedData(): {
   mills: MillProfile[];
   submissions: Submission[];
@@ -342,6 +385,8 @@ export function buildDemoSeedData(): {
       totalAmount: 300,
       batchWindow: 'immediate',
       status: 'sent',
+      paymentStatus: 'paid',
+      paidAt: morningIso,
       createdAt: morningIso,
       isDemo: true,
       vehicles: [
@@ -370,6 +415,8 @@ export function buildDemoSeedData(): {
       totalAmount: 500,
       batchWindow: 'batch_1_2pm',
       status: 'pending',
+      paymentStatus: 'paid',
+      paidAt: noonIso,
       createdAt: noonIso,
       isDemo: true,
       vehicles: [
@@ -398,6 +445,7 @@ export function buildDemoSeedData(): {
       totalAmount: 250,
       batchWindow: 'batch_2_6pm',
       status: 'pending',
+      paymentStatus: 'unpaid',
       createdAt: afternoonIso,
       isDemo: true,
       vehicles: [

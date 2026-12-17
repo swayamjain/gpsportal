@@ -20,7 +20,9 @@ import { LetterheadUploader } from '@/components/LetterheadUploader';
 import type { MillProfile, PortalSettings } from '@/types/dispatch';
 import { formatCurrencyINR } from '@/lib/utils';
 import { DEFAULT_SETTINGS } from '@/services/storageService';
-import { KAWARDHA_DEVICE_COUNT } from '@/services/kawardhaLookup';
+import {
+  KAWARDHA_BASE_DEVICE_COUNT as KAWARDHA_DEVICE_COUNT,
+} from '@/services/kawardhaLookup';
 
 interface MillProfilesAndSettingsViewProps {
   mills: MillProfile[];
@@ -34,6 +36,7 @@ interface MillProfilesAndSettingsViewProps {
   onLoadDemoData: () => Promise<void>;
   onClearAllData: () => Promise<void>;
   storageLabel: string;
+  kawardhaDeviceCount: number;
 }
 
 export function MillProfilesAndSettingsView({
@@ -48,6 +51,7 @@ export function MillProfilesAndSettingsView({
   onLoadDemoData,
   onClearAllData,
   storageLabel,
+  kawardhaDeviceCount,
 }: MillProfilesAndSettingsViewProps) {
   const [draft, setDraft] = React.useState<PortalSettings>(settings);
   const [savedNotice, setSavedNotice] = React.useState(false);
@@ -103,11 +107,17 @@ export function MillProfilesAndSettingsView({
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="h-12 w-20 rounded-[6px] border border-[var(--border-hairline)] bg-white p-1 shrink-0 flex items-center justify-center overflow-hidden">
-                    <img
-                      src={mill.letterheadImageDataUrl}
-                      alt={`${mill.millName} letterhead`}
-                      className="max-h-full max-w-full object-contain"
-                    />
+                    {mill.letterheadImageDataUrl ? (
+                      <img
+                        src={mill.letterheadImageDataUrl}
+                        alt={`${mill.millName} letterhead`}
+                        className="max-h-full max-w-full object-contain"
+                      />
+                    ) : (
+                      <span className="text-[10px] font-mono-tabular text-[#a1a1aa]">
+                        BLANK A4
+                      </span>
+                    )}
                   </div>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -320,7 +330,7 @@ export function MillProfilesAndSettingsView({
           <div className="flex flex-wrap items-center gap-2.5 text-[13px] text-[var(--text-secondary)]">
             <Database className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.75} />
             <span>
-              <strong className="font-mono-tabular text-[var(--text-primary)]">{KAWARDHA_DEVICE_COUNT}</strong>{' '}
+              <strong className="font-mono-tabular text-[var(--text-primary)]">{kawardhaDeviceCount || KAWARDHA_DEVICE_COUNT}</strong>{' '}
               Kawardha GPS records indexed · Storage: <strong className="text-[var(--text-primary)]">{storageLabel}</strong>
             </span>
           </div>

@@ -1,11 +1,14 @@
 import type {
   DispatchDataStore,
+  KawardhaDeviceRecord,
   MillProfile,
+  PaymentStatus,
   PortalSettings,
   Submission,
   SubmissionStatus,
 } from '@/types/dispatch';
 import { DEFAULT_SETTINGS } from '@/services/storageService';
+import { normalizeVehicleNumber } from '@/lib/utils';
 
 export function isFirebaseConfigured(): boolean {
   return Boolean(
@@ -142,6 +145,18 @@ export function createFirestoreDispatchStore(): DispatchDataStore {
       await updateDoc(doc(db, 'workspaces', WORKSPACE_ID, 'submissions', id), { status });
     },
 
+    async updateSubmissionPayment(id: string, paymentStatus: PaymentStatus): Promise<void> {
+      const { db } = await getFirebaseContext();
+      const { doc, updateDoc } = await import('firebase/firestore');
+      await updateDoc(
+        doc(db, 'workspaces', WORKSPACE_ID, 'submissions', id),
+        stripUndefined({
+          paymentStatus,
+          ...(paymentStatus === 'paid' ? { paidAt: new Date().toISOString() } : {}),
+        })
+      );
+    },
+
     async updateSubmissionsStatus(ids: string[], status: SubmissionStatus): Promise<void> {
       const { db } = await getFirebaseContext();
       const { doc, writeBatch } = await import('firebase/firestore');
@@ -158,6 +173,30 @@ export function createFirestoreDispatchStore(): DispatchDataStore {
       const { db } = await getFirebaseContext();
       const { deleteDoc, doc } = await import('firebase/firestore');
       await deleteDoc(doc(db, 'workspaces', WORKSPACE_ID, 'submissions', id));
+    },
+
+    async listCustomDevices(): Promise<KawardhaDeviceRecord[]> {
+      const { db } = await getFirebaseContext();
+      const { collection, getDocs } = await import('firebase/firestore');
+      const snap = await getDocs(collection(db, 'workspaces', WORKSPACE_ID, 'devices'));
+      return snap.docs.map((d) => d.data() as KawardhaDeviceRecord);
+    },
+
+    async upsertDevices(devices: KawardhaDeviceRecord[]): Promise<void> {
+      if (devices.length === 0) return;
+      const { db } = await getFirebaseContext();
+      const { doc, writeBatch } = await import('firebase/firestore');
+      for (let i = 0; i < devices.length; i += 450) {
+        const batch = writeBatch(db);
+        for (const dev of devices.slice(i, i + 450)) {
+          const veh = normalizeVehicleNumber(dev.vehicleNumber);
+          const imei = dev.trackingCode.trim().toUpperCase();
+          const docId = (imei || veh || dev.id).replace(/[/#?]+/g, '_');
+          const clean = stripUndefined({ ...dev, vehicleNumber: veh });
+          batch.set(doc(db, 'workspaces', WORKSPACE_ID, 'devices', docId), clean);
+        }
+        await batch.commit();
+      }
     },
 
     async getSettings(): Promise<PortalSettings> {
@@ -177,15 +216,20 @@ export function createFirestoreDispatchStore(): DispatchDataStore {
     },
 
     async clearAll(): Promise<void> {
-      const [mills, subs] = await Promise.all([
+      const [mills, subs, customDevs] = await Promise.all([
         this.listMillProfiles(),
         this.listSubmissions(),
+        this.listCustomDevices(),
       ]);
       const { db } = await getFirebaseContext();
       const { doc, writeBatch } = await import('firebase/firestore');
       const refs = [
         ...mills.map((m) => doc(db, 'workspaces', WORKSPACE_ID, 'mills', m.id)),
         ...subs.map((s) => doc(db, 'workspaces', WORKSPACE_ID, 'submissions', s.id)),
+        ...customDevs.map((d) => {
+          const key = (d.trackingCode.trim().toUpperCase() || normalizeVehicleNumber(d.vehicleNumber) || d.id).replace(/[/#?]+/g, '_');
+          return doc(db, 'workspaces', WORKSPACE_ID, 'devices', key);
+        }),
       ];
       for (let i = 0; i < refs.length; i += 450) {
         const batch = writeBatch(db);

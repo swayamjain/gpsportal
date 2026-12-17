@@ -34,6 +34,8 @@ export function PrintLetterheadSheet({
     millerId.trim() ||
     (category === 'truck_owner' ? settings.truckOwnerDefaultIdLabel : '');
 
+  const isBlankPhysicalSheet = !letterheadHeaderUrl;
+
   return (
     <div className="a4-sheet flex flex-col justify-between overflow-hidden select-none">
       {/* Full-page letterhead renders in preview, omitted when printing onto physical paper */}
@@ -43,6 +45,25 @@ export function PrintLetterheadSheet({
           alt="Letterhead"
           className="no-print absolute inset-0 w-full h-full object-fill pointer-events-none"
         />
+      )}
+
+      {/* Non-printing alignment guides when using a Blank Physical Sheet */}
+      {isBlankPhysicalSheet && (
+        <div
+          aria-hidden="true"
+          className="no-print pointer-events-none absolute inset-0 flex flex-col justify-between"
+        >
+          <div
+            className="border-b border-dashed border-[#d4d4d8] flex items-end justify-between px-6 pb-1.5 text-[10px] font-mono-tabular text-[#a1a1aa]"
+            style={{ height: `${topMarginMm}mm` }}
+          >
+            <span>PHYSICAL HEADER ZONE ({topMarginMm} mm — not printed)</span>
+            <span>INSERT PRE-PRINTED LETTERHEAD IN TRAY</span>
+          </div>
+          <div className="h-[38mm] border-t border-dashed border-[#d4d4d8] flex items-start justify-end px-6 pt-1.5 text-[10px] font-mono-tabular text-[#a1a1aa]">
+            <span>SEAL &amp; SIGN ZONE (not printed)</span>
+          </div>
+        </div>
       )}
 
       {/* Optional cropped header banner mode: invisible in print so exact header gap stays intact */}
@@ -60,7 +81,10 @@ export function PrintLetterheadSheet({
       <div
         className="relative z-10 flex-1 flex flex-col"
         style={{
-          paddingTop: letterheadMode === 'full_page' ? `${topMarginMm}mm` : '4mm',
+          paddingTop:
+            letterheadMode === 'full_page' || isBlankPhysicalSheet
+              ? `${topMarginMm}mm`
+              : '4mm',
           paddingLeft: '24mm',
           paddingRight: '20mm',
           paddingBottom: '8mm',

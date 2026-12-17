@@ -9,9 +9,15 @@ import {
   Trash2,
   Building2,
   Truck,
+  IndianRupee,
 } from 'lucide-react';
 import { Badge, Button, Input } from '@/components/ui/primitives';
-import type { MillProfile, Submission, SubmissionStatus } from '@/types/dispatch';
+import type {
+  MillProfile,
+  PaymentStatus,
+  Submission,
+  SubmissionStatus,
+} from '@/types/dispatch';
 import {
   buildCustomerCallbackUrl,
   formatBatchWindowLabel,
@@ -26,6 +32,7 @@ interface MasterLogViewProps {
   mills: MillProfile[];
   onOpenPrintPreview: (submission: Submission) => void;
   onUpdateStatus: (id: string, status: SubmissionStatus) => Promise<void>;
+  onUpdatePayment: (id: string, paymentStatus: PaymentStatus) => Promise<void>;
   onDeleteSubmission: (id: string) => Promise<void>;
 }
 
@@ -34,16 +41,20 @@ export function MasterLogView({
   mills,
   onOpenPrintPreview,
   onUpdateStatus,
+  onUpdatePayment,
   onDeleteSubmission,
 }: MasterLogViewProps) {
   const [query, setQuery] = React.useState('');
-  const [categoryFilter, setCategoryFilter] = React.useState<'all' | 'rice_miller' | 'truck_owner'>('all');
+  const [categoryFilter, setCategoryFilter] = React.useState<'all' | 'rice_miller' | 'truck_owner'>(
+    'all'
+  );
+  const [paymentFilter, setPaymentFilter] = React.useState<'all' | 'unpaid' | 'paid'>('all');
   const [expandedIds, setExpandedIds] = React.useState<Set<string>>(new Set());
   const [visibleLimit, setVisibleLimit] = React.useState(50);
 
   React.useEffect(() => {
     setVisibleLimit(50);
-  }, [query, categoryFilter]);
+  }, [query, categoryFilter, paymentFilter]);
 
   const millById = React.useMemo(() => {
     const map = new Map<string, MillProfile>();
@@ -56,6 +67,9 @@ export function MasterLogView({
     return submissions
       .filter((sub) => {
         if (categoryFilter !== 'all' && sub.category !== categoryFilter) return false;
+        if (paymentFilter !== 'all' && (sub.paymentStatus ?? 'unpaid') !== paymentFilter) {
+          return false;
+        }
         if (!q) return true;
         const mill = sub.millProfileId ? millById.get(sub.millProfileId) : undefined;
         const millName = mill?.millName || sub.millNameSnapshot || '';
@@ -77,7 +91,7 @@ export function MasterLogView({
         );
       })
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-  }, [submissions, categoryFilter, query, millById]);
+  }, [submissions, categoryFilter, paymentFilter, query, millById]);
 
   const toggleExpand = (id: string) => {
     setExpandedIds((prev) => {
@@ -91,8 +105,8 @@ export function MasterLogView({
   return (
     <div className="space-y-4">
       {/* Search & Filter Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="relative w-full sm:w-96">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="relative w-full sm:w-80">
           <Search
             className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2"
             strokeWidth={1.75}
@@ -100,34 +114,49 @@ export function MasterLogView({
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search vehicle, IMEI, customer, mill, ID, date"
+            placeholder="Search vehicle, IMEI, customer, mill, ID"
             className="pl-9"
           />
         </div>
 
-        <div className="inline-flex items-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] p-0.5 text-[13px]">
-          {(['all', 'rice_miller', 'truck_owner'] as const).map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => setCategoryFilter(cat)}
-              className={`px-3 h-8 rounded-[6px] font-medium cursor-pointer ${
-                categoryFilter === cat
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-strong)]'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              {cat === 'all'
-                ? 'All'
-                : cat === 'rice_miller'
-                  ? 'Rice Miller'
-                  : 'Truck Owner'}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] p-0.5 text-[12px] sm:text-[13px]">
+            {(['all', 'rice_miller', 'truck_owner'] as const).map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setCategoryFilter(cat)}
+                className={`px-2.5 sm:px-3 h-8 rounded-[6px] font-medium cursor-pointer ${
+                  categoryFilter === cat
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-strong)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {cat === 'all' ? 'All' : cat === 'rice_miller' ? 'Rice Miller' : 'Truck Owner'}
+              </button>
+            ))}
+          </div>
+
+          <div className="inline-flex items-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] p-0.5 text-[12px] sm:text-[13px]">
+            {(['all', 'unpaid', 'paid'] as const).map((pay) => (
+              <button
+                key={pay}
+                type="button"
+                onClick={() => setPaymentFilter(pay)}
+                className={`px-2.5 h-8 rounded-[6px] font-medium cursor-pointer ${
+                  paymentFilter === pay
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-strong)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {pay === 'all' ? 'All Pay' : pay === 'unpaid' ? 'Unpaid' : 'Paid'}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      {/* Submissions Table / Expandable List */}
+      {/* Submissions List with Full-Header Expand Button */}
       <div className="rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
         {filteredSubmissions.length === 0 ? (
           <div className="py-12 px-4 text-center space-y-1.5">
@@ -139,7 +168,7 @@ export function MasterLogView({
             <p className="text-[13px] text-[var(--text-muted)]">
               {submissions.length === 0
                 ? 'Use Quick Entry to record a Rice Miller or Truck Owner visit.'
-                : 'Try searching by vehicle number, IMEI serial, customer name, or Miller ID.'}
+                : 'Try adjusting your search or filter.'}
             </p>
           </div>
         ) : (
@@ -152,40 +181,50 @@ export function MasterLogView({
                   ? millDisplay || sub.customerName
                   : sub.customerName;
               const isExpanded = expandedIds.has(sub.id);
+              const payState = sub.paymentStatus ?? 'unpaid';
 
               return (
                 <div key={sub.id}>
-                  <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--bg-raised)] transition-colors">
-                    <div className="flex items-start sm:items-center gap-3 min-w-0">
-                      <button
-                        type="button"
-                        aria-label={isExpanded ? 'Collapse vehicles' : 'Expand vehicles'}
-                        aria-expanded={isExpanded}
-                        onClick={() => toggleExpand(sub.id)}
-                        className="h-7 w-7 mt-0.5 sm:mt-0 inline-flex items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
-                      >
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 px-3 sm:px-4 py-2.5 sm:py-3 hover:bg-[var(--bg-raised)] transition-colors">
+                    {/* Entire Name + Metadata Box is a full clickable button to expand/collapse */}
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      onClick={() => toggleExpand(sub.id)}
+                      className="flex items-start sm:items-center gap-2.5 sm:gap-3 flex-1 min-w-0 text-left cursor-pointer rounded-[6px] py-0.5"
+                    >
+                      <span className="h-7 w-7 mt-0.5 sm:mt-0 inline-flex items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] shrink-0">
                         {isExpanded ? (
                           <ChevronDown className="w-4 h-4" strokeWidth={1.75} />
                         ) : (
                           <ChevronRight className="w-4 h-4" strokeWidth={1.75} />
                         )}
-                      </button>
+                      </span>
 
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                           <span className="inline-flex items-center gap-1.5 text-[14px] font-medium text-[var(--text-primary)]">
                             {sub.category === 'rice_miller' ? (
-                              <Building2 className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.75} />
+                              <Building2
+                                className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0"
+                                strokeWidth={1.75}
+                              />
                             ) : (
-                              <Truck className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.75} />
+                              <Truck
+                                className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0"
+                                strokeWidth={1.75}
+                              />
                             )}
-                            {displayTitle}
+                            <span className="truncate">{displayTitle}</span>
                           </span>
                           {sub.category === 'rice_miller' && sub.millerId && (
                             <Badge variant="neutral" mono>
                               {sub.millerId}
                             </Badge>
                           )}
+                          <Badge variant={payState === 'paid' ? 'active' : 'pending'}>
+                            {payState === 'paid' ? 'Paid' : 'Unpaid'}
+                          </Badge>
                           <Badge
                             variant={
                               sub.status === 'sent'
@@ -203,23 +242,26 @@ export function MasterLogView({
                           </Badge>
                         </div>
 
-                        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-[var(--text-muted)]">
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-[var(--text-muted)]">
                           <span className="font-mono-tabular">
                             {sub.vehicles.length} vehicle{sub.vehicles.length === 1 ? '' : 's'}
                           </span>
                           <span className="font-mono-tabular font-medium text-[var(--text-primary)]">
                             {formatCurrencyINR(sub.totalAmount)}
                           </span>
-                          <span className="font-mono-tabular">+91 {sub.whatsappNumber}</span>
+                          {sub.whatsappNumber && (
+                            <span className="font-mono-tabular">+91 {sub.whatsappNumber}</span>
+                          )}
                           <span>{formatBatchWindowLabel(sub.batchWindow)}</span>
                           <span className="font-mono-tabular">
                             {formatDateShort(sub.createdAt)} · {formatTimeShort(sub.createdAt)}
                           </span>
                         </div>
                       </div>
-                    </div>
+                    </button>
 
-                    <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
+                    {/* Existing Action Buttons Kept Intact */}
+                    <div className="flex flex-wrap items-center gap-1.5 w-full lg:w-auto pl-9 sm:pl-10 lg:pl-0">
                       <Button
                         size="sm"
                         variant="secondary"
@@ -228,33 +270,53 @@ export function MasterLogView({
                         <Printer className="w-3.5 h-3.5" strokeWidth={1.75} />
                         Letterhead / PNG
                       </Button>
-                      <a
-                        href={buildCustomerCallbackUrl(sub)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title="Optional message to customer mobile"
-                        className="inline-flex items-center justify-center h-8 px-2.5 text-[12px] font-medium gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)]"
-                      >
-                        <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
-                        Call/Msg
-                      </a>
+
+                      {sub.whatsappNumber && (
+                        <a
+                          href={buildCustomerCallbackUrl(sub)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="Message customer mobile"
+                          className="inline-flex items-center justify-center h-8 px-2.5 text-[12px] font-medium gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)]"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
+                          Call/Msg
+                        </a>
+                      )}
+
+                      {payState === 'unpaid' && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => void onUpdatePayment(sub.id, 'paid')}
+                          className="border-[var(--status-active-border)] text-[var(--status-active)] hover:bg-[var(--status-active-bg)]"
+                        >
+                          <IndianRupee className="w-3.5 h-3.5" strokeWidth={1.75} />
+                          Mark Paid
+                        </Button>
+                      )}
+
                       {sub.status !== 'sent' && (
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => onUpdateStatus(sub.id, 'sent')}
+                          onClick={() => void onUpdateStatus(sub.id, 'sent')}
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                           Mark Sent
                         </Button>
                       )}
+
                       <Button
                         size="icon"
                         variant="ghost"
                         aria-label="Delete submission"
-                        onClick={() => onDeleteSubmission(sub.id)}
+                        onClick={() => void onDeleteSubmission(sub.id)}
                       >
-                        <Trash2 className="w-4 h-4 text-[var(--text-muted)] hover:text-[var(--status-danger)]" strokeWidth={1.75} />
+                        <Trash2
+                          className="w-4 h-4 text-[var(--text-muted)] hover:text-[var(--status-danger)]"
+                          strokeWidth={1.75}
+                        />
                       </Button>
                     </div>
                   </div>

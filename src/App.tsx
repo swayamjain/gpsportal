@@ -19,7 +19,9 @@ import { PrintLetterheadSheet, type PrintLetterheadProps } from '@/components/Pr
 import type {
   DispatchDataStore,
   FlattenedBatchRow,
+  KawardhaDeviceRecord,
   MillProfile,
+  PaymentStatus,
   PortalSettings,
   Submission,
   SubmissionStatus,
@@ -41,6 +43,10 @@ import {
   signInFirebaseCounter,
   signOutFirebaseCounter,
 } from '@/services/firebaseStore';
+import {
+  loadKawardhaBaseDevices,
+  mergeKawardhaDevices,
+} from '@/services/kawardhaLookup';
 import { cn, formatBatchWindowLabel } from '@/lib/utils';
 
 const BatchQueueView = React.lazy(() =>
@@ -93,8 +99,15 @@ export function App() {
 
   const [mills, setMills] = React.useState<MillProfile[]>([]);
   const [submissions, setSubmissions] = React.useState<Submission[]>([]);
+  const [baseKawardhaDevices, setBaseKawardhaDevices] = React.useState<KawardhaDeviceRecord[]>([]);
+  const [customDevices, setCustomDevices] = React.useState<KawardhaDeviceRecord[]>([]);
   const [settings, setSettings] = React.useState<PortalSettings>(DEFAULT_SETTINGS);
   const [loaded, setLoaded] = React.useState(false);
+
+  const mergedKawardhaDevices = React.useMemo(
+    () => mergeKawardhaDevices(baseKawardhaDevices, customDevices),
+    [baseKawardhaDevices, customDevices]
+  );
 
   const [selectedBatchWindow, setSelectedBatchWindow] = React.useState<
     'batch_1_2pm' | 'batch_2_6pm'
@@ -116,6 +129,10 @@ export function App() {
   }, [darkMode]);
 
   React.useEffect(() => {
+    void loadKawardhaBaseDevices().then(setBaseKawardhaDevices);
+  }, []);
+
+  React.useEffect(() => {
     if (!firebaseEnabled) return;
     void getFirebaseAuthState().then((res) => {
       setAuthUserEmail(res.email);
@@ -125,14 +142,16 @@ export function App() {
 
   const refreshAll = React.useCallback(async () => {
     if (firebaseEnabled && !authUserEmail) return;
-    const [loadedMills, loadedSubs, loadedSettings] = await Promise.all([
+    const [loadedMills, loadedSubs, loadedSettings, loadedCustomDevs] = await Promise.all([
       activeStore.listMillProfiles(),
       activeStore.listSubmissions(),
       activeStore.getSettings(),
+      activeStore.listCustomDevices(),
     ]);
     setMills(loadedMills);
     setSubmissions(loadedSubs);
     setSettings(loadedSettings);
+    setCustomDevices(loadedCustomDevs);
     setLoaded(true);
   }, [activeStore, firebaseEnabled, authUserEmail]);
 
@@ -170,8 +189,15 @@ export function App() {
     setMills((prev) => prev.filter((m) => m.id !== id));
   };
 
-  const handleSaveSubmission = async (submission: Submission) => {
+  const handleSaveSubmission = async (
+    submission: Submission,
+    deviceUpdates: KawardhaDeviceRecord[]
+  ) => {
     await activeStore.saveSubmission(submission);
+    if (deviceUpdates.length > 0) {
+      await activeStore.upsertDevices(deviceUpdates);
+      setCustomDevices((prev) => [...deviceUpdates, ...prev]);
+    }
     setSubmissions((prev) => {
       const exists = prev.some((s) => s.id === submission.id);
       return exists
@@ -183,6 +209,16 @@ export function App() {
   const handleUpdateSubmissionStatus = async (id: string, status: SubmissionStatus) => {
     await activeStore.updateSubmissionStatus(id, status);
     setSubmissions((prev) => prev.map((s) => (s.id === id ? { ...s, status } : s)));
+  };
+
+  const handleUpdateSubmissionPayment = async (id: string, paymentStatus: PaymentStatus) => {
+    await activeStore.updateSubmissionPayment(id, paymentStatus);
+    const paidAt = paymentStatus === 'paid' ? new Date().toISOString() : undefined;
+    setSubmissions((prev) =>
+      prev.map((s) =>
+        s.id === id ? { ...s, paymentStatus, ...(paidAt ? { paidAt } : {}) } : s
+      )
+    );
   };
 
   const handleMarkBatchSent = async (submissionIds: string[]) => {
@@ -261,7 +297,7 @@ export function App() {
     const isRiceMill = sub.category === 'rice_miller';
 
     const headerUrl = isRiceMill
-      ? mill?.letterheadImageDataUrl || DEFAULT_RICE_MILL_LETTERHEAD
+      ? mill?.letterheadImageDataUrl ?? DEFAULT_RICE_MILL_LETTERHEAD
       : settings.truckOwnerLetterheadUrl;
 
     const footerUrl = isRiceMill ? mill?.letterheadFooterDataUrl : settings.truckOwnerFooterUrl;
@@ -367,7 +403,6 @@ export function App() {
     { key: 'settings', label: 'Mills & Settings', mobileLabel: 'Settings', icon: Settings },
   ];
 
-  // If Firebase cloud sync is enabled, require operator authentication
   if (firebaseEnabled && !authReady) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[var(--bg-page)] text-[var(--text-secondary)] text-[14px]">
@@ -533,10 +568,7 @@ export function App() {
             </div>
 
             {/* Mobile 4-Tab Bar (fits cleanly without horizontal scroll) */}
-            <nav
-              aria-label="Mobile Navigation"
-              className="grid grid-cols-4 md:hidden gap-1 pb-2"
-            >
+            <nav aria-label="Mobile Navigation" className="grid grid-cols-4 md:hidden gap-1 pb-2">
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const active = activeTab === item.key;
@@ -572,6 +604,7 @@ export function App() {
             <QuickEntryWorkspace
               mills={mills}
               submissions={submissions}
+              kawardhaDevices={mergedKawardhaDevices}
               settings={settings}
               onSaveSubmission={handleSaveSubmission}
               onCreateMillProfile={handleSaveMillProfile}
@@ -607,6 +640,7 @@ export function App() {
                 mills={mills}
                 onOpenPrintPreview={(sub) => openSubmissionPrintPreview(sub)}
                 onUpdateStatus={handleUpdateSubmissionStatus}
+                onUpdatePayment={handleUpdateSubmissionPayment}
                 onDeleteSubmission={handleDeleteSubmission}
               />
             )}
@@ -634,6 +668,7 @@ export function App() {
                     ? `Firebase Spark (${authUserEmail})`
                     : 'Browser LocalStorage'
                 }
+                kawardhaDeviceCount={mergedKawardhaDevices.length}
               />
             )}
           </React.Suspense>
