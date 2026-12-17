@@ -18,6 +18,23 @@ export function isFirebaseConfigured(): boolean {
 const WORKSPACE_ID =
   (import.meta.env.VITE_WORKSPACE_ID as string | undefined)?.trim() || 'kawardha-counter';
 
+/** Firestore rejects `undefined` values anywhere in `setDoc` / `updateDoc` payloads. */
+function stripUndefined<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefined(item)) as unknown as T;
+  }
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefined(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
 async function getFirebaseContext() {
   const [{ initializeApp, getApps }, { getFirestore }, { getAuth }] = await Promise.all([
     import('firebase/app'),
@@ -88,8 +105,9 @@ export function createFirestoreDispatchStore(): DispatchDataStore {
     async saveMillProfile(profile: MillProfile): Promise<MillProfile> {
       const { db } = await getFirebaseContext();
       const { doc, setDoc } = await import('firebase/firestore');
-      await setDoc(doc(db, 'workspaces', WORKSPACE_ID, 'mills', profile.id), profile);
-      return profile;
+      const clean = stripUndefined(profile);
+      await setDoc(doc(db, 'workspaces', WORKSPACE_ID, 'mills', clean.id), clean);
+      return clean;
     },
 
     async deleteMillProfile(id: string): Promise<void> {
@@ -113,8 +131,9 @@ export function createFirestoreDispatchStore(): DispatchDataStore {
     async saveSubmission(submission: Submission): Promise<Submission> {
       const { db } = await getFirebaseContext();
       const { doc, setDoc } = await import('firebase/firestore');
-      await setDoc(doc(db, 'workspaces', WORKSPACE_ID, 'submissions', submission.id), submission);
-      return submission;
+      const clean = stripUndefined(submission);
+      await setDoc(doc(db, 'workspaces', WORKSPACE_ID, 'submissions', clean.id), clean);
+      return clean;
     },
 
     async updateSubmissionStatus(id: string, status: SubmissionStatus): Promise<void> {
@@ -152,8 +171,9 @@ export function createFirestoreDispatchStore(): DispatchDataStore {
     async saveSettings(settings: PortalSettings): Promise<PortalSettings> {
       const { db } = await getFirebaseContext();
       const { doc, setDoc } = await import('firebase/firestore');
-      await setDoc(doc(db, 'workspaces', WORKSPACE_ID, 'meta', 'settings'), settings);
-      return settings;
+      const clean = stripUndefined(settings);
+      await setDoc(doc(db, 'workspaces', WORKSPACE_ID, 'meta', 'settings'), clean);
+      return clean;
     },
 
     async clearAll(): Promise<void> {

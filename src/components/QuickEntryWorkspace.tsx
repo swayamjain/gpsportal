@@ -121,6 +121,7 @@ export function QuickEntryWorkspace({
   }, []);
 
   const [formError, setFormError] = React.useState<string | null>(null);
+  const [saving, setSaving] = React.useState(false);
   const [lastSavedTruckSub, setLastSavedTruckSub] = React.useState<Submission | null>(null);
 
   const vehicleInputRefs = React.useRef<Record<string, HTMLInputElement | null>>({});
@@ -363,54 +364,63 @@ export function QuickEntryWorkspace({
     const now = new Date();
     let activeMillProfile: MillProfile | undefined;
 
-    if (category === 'rice_miller') {
-      const existing = mills.find((m) => m.id === selectedMillId);
-      activeMillProfile = {
-        id: existing?.id ?? createUuid(),
-        millName: millName.trim(),
-        millerId: millerId.trim().toUpperCase(),
-        letterheadImageDataUrl: millLetterheadUrl || DEFAULT_RICE_MILL_LETTERHEAD,
-        letterheadFooterDataUrl: millFooterUrl,
-        letterheadMode: millLetterheadMode,
-        topMarginMm: millTopMarginMm,
-        letterheadHasSignature: millHasSignature,
-        defaultContactName: existing?.defaultContactName ?? '',
-        defaultWhatsapp: cleanWa,
-        createdAt: existing?.createdAt ?? now.toISOString(),
+    setSaving(true);
+    try {
+      if (category === 'rice_miller') {
+        const existing = mills.find((m) => m.id === selectedMillId);
+        activeMillProfile = {
+          id: existing?.id ?? createUuid(),
+          millName: millName.trim(),
+          millerId: millerId.trim().toUpperCase(),
+          letterheadImageDataUrl: millLetterheadUrl || DEFAULT_RICE_MILL_LETTERHEAD,
+          ...(millFooterUrl ? { letterheadFooterDataUrl: millFooterUrl } : {}),
+          letterheadMode: millLetterheadMode,
+          topMarginMm: millTopMarginMm,
+          letterheadHasSignature: millHasSignature,
+          defaultContactName: existing?.defaultContactName ?? '',
+          defaultWhatsapp: cleanWa,
+          createdAt: existing?.createdAt ?? now.toISOString(),
+        };
+        await onCreateMillProfile(activeMillProfile);
+      }
+
+      const submission: Submission = {
+        id: createUuid(),
+        category,
+        customerName:
+          category === 'rice_miller' ? millName.trim() : customerName.trim(),
+        whatsappNumber: cleanWa,
+        millProfileId: activeMillProfile ? activeMillProfile.id : null,
+        ...(activeMillProfile ? { millNameSnapshot: activeMillProfile.millName } : {}),
+        millerId:
+          category === 'rice_miller'
+            ? millerId.trim().toUpperCase()
+            : settings.truckOwnerDefaultIdLabel,
+        ratePerVehicle,
+        totalAmount: cleanVehicles.length * ratePerVehicle,
+        batchWindow: assignBatchWindow(category, now),
+        status: 'pending',
+        createdAt: now.toISOString(),
+        vehicles: cleanVehicles,
       };
-      await onCreateMillProfile(activeMillProfile);
-    }
 
-    const submission: Submission = {
-      id: createUuid(),
-      category,
-      customerName:
-        category === 'rice_miller' ? millName.trim() : customerName.trim(),
-      whatsappNumber: cleanWa,
-      millProfileId: activeMillProfile ? activeMillProfile.id : null,
-      millNameSnapshot: activeMillProfile ? activeMillProfile.millName : undefined,
-      millerId:
-        category === 'rice_miller'
-          ? millerId.trim().toUpperCase()
-          : settings.truckOwnerDefaultIdLabel,
-      ratePerVehicle,
-      totalAmount: cleanVehicles.length * ratePerVehicle,
-      batchWindow: assignBatchWindow(category, now),
-      status: 'pending',
-      createdAt: now.toISOString(),
-      vehicles: cleanVehicles,
-    };
+      await onSaveSubmission(submission);
 
-    await onSaveSubmission(submission);
+      setRows([createEmptyRow()]);
 
-    setRows([createEmptyRow()]);
-
-    if (category === 'rice_miller') {
-      onOpenPrintPreview(submission, activeMillProfile);
-    } else {
-      setCustomerName('');
-      setWhatsappNumber('');
-      setLastSavedTruckSub(submission);
+      if (category === 'rice_miller') {
+        onOpenPrintPreview(submission, activeMillProfile);
+      } else {
+        setCustomerName('');
+        setWhatsappNumber('');
+        setLastSavedTruckSub(submission);
+      }
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'Failed to save entry. Check connection and try again.'
+      );
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -1020,16 +1030,18 @@ export function QuickEntryWorkspace({
             </div>
           </div>
 
-          <Button type="submit" variant="primary" className="w-full sm:w-auto">
+          <Button type="submit" variant="primary" className="w-full sm:w-auto" disabled={saving}>
             {category === 'rice_miller' ? (
               <>
                 <Printer className="w-4 h-4" strokeWidth={1.75} />
-                Save & Prepare Letterhead for Provider
+                {saving ? 'Saving...' : 'Save & Prepare Letterhead for Provider'}
               </>
             ) : (
               <>
                 <CheckCircle2 className="w-4 h-4" strokeWidth={1.75} />
-                Save to {assignedBatch === 'batch_1_2pm' ? 'Batch 1 (2 PM)' : 'Batch 2 (6 PM)'}
+                {saving
+                  ? 'Saving...'
+                  : `Save to ${assignedBatch === 'batch_1_2pm' ? 'Batch 1 (2 PM)' : 'Batch 2 (6 PM)'}`}
               </>
             )}
           </Button>

@@ -105,6 +105,8 @@ export function MillProfileModal({
       };
       await onSave(profile);
       onOpenChange(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save mill profile');
     } finally {
       setSaving(false);
     }
