@@ -156,37 +156,48 @@ export function App() {
 
   const handleSaveMillProfile = async (profile: MillProfile) => {
     await activeStore.saveMillProfile(profile);
-    await refreshAll();
+    setMills((prev) => {
+      const exists = prev.some((m) => m.id === profile.id);
+      return exists ? prev.map((m) => (m.id === profile.id ? profile : m)) : [profile, ...prev];
+    });
   };
 
   const handleDeleteMillProfile = async (id: string) => {
     await activeStore.deleteMillProfile(id);
-    await refreshAll();
+    setMills((prev) => prev.filter((m) => m.id !== id));
   };
 
   const handleSaveSubmission = async (submission: Submission) => {
     await activeStore.saveSubmission(submission);
-    await refreshAll();
+    setSubmissions((prev) => {
+      const exists = prev.some((s) => s.id === submission.id);
+      return exists
+        ? prev.map((s) => (s.id === submission.id ? submission : s))
+        : [submission, ...prev];
+    });
   };
 
   const handleUpdateSubmissionStatus = async (id: string, status: SubmissionStatus) => {
     await activeStore.updateSubmissionStatus(id, status);
-    await refreshAll();
+    setSubmissions((prev) => prev.map((s) => (s.id === id ? { ...s, status } : s)));
   };
 
   const handleMarkBatchSent = async (submissionIds: string[]) => {
     await activeStore.updateSubmissionsStatus(submissionIds, 'sent');
-    await refreshAll();
+    const idSet = new Set(submissionIds);
+    setSubmissions((prev) =>
+      prev.map((s) => (idSet.has(s.id) ? { ...s, status: 'sent' } : s))
+    );
   };
 
   const handleDeleteSubmission = async (id: string) => {
     await activeStore.deleteSubmission(id);
-    await refreshAll();
+    setSubmissions((prev) => prev.filter((s) => s.id !== id));
   };
 
   const handleSaveSettings = async (next: PortalSettings) => {
     await activeStore.saveSettings(next);
-    await refreshAll();
+    setSettings(next);
   };
 
   const handleExportBackup = async () => {

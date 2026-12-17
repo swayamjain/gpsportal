@@ -126,11 +126,13 @@ export function createFirestoreDispatchStore(): DispatchDataStore {
     async updateSubmissionsStatus(ids: string[], status: SubmissionStatus): Promise<void> {
       const { db } = await getFirebaseContext();
       const { doc, writeBatch } = await import('firebase/firestore');
-      const batch = writeBatch(db);
-      for (const id of ids) {
-        batch.update(doc(db, 'workspaces', WORKSPACE_ID, 'submissions', id), { status });
+      for (let i = 0; i < ids.length; i += 450) {
+        const batch = writeBatch(db);
+        for (const id of ids.slice(i, i + 450)) {
+          batch.update(doc(db, 'workspaces', WORKSPACE_ID, 'submissions', id), { status });
+        }
+        await batch.commit();
       }
-      await batch.commit();
     },
 
     async deleteSubmission(id: string): Promise<void> {
@@ -161,14 +163,17 @@ export function createFirestoreDispatchStore(): DispatchDataStore {
       ]);
       const { db } = await getFirebaseContext();
       const { doc, writeBatch } = await import('firebase/firestore');
-      const batch = writeBatch(db);
-      for (const m of mills) {
-        batch.delete(doc(db, 'workspaces', WORKSPACE_ID, 'mills', m.id));
+      const refs = [
+        ...mills.map((m) => doc(db, 'workspaces', WORKSPACE_ID, 'mills', m.id)),
+        ...subs.map((s) => doc(db, 'workspaces', WORKSPACE_ID, 'submissions', s.id)),
+      ];
+      for (let i = 0; i < refs.length; i += 450) {
+        const batch = writeBatch(db);
+        for (const ref of refs.slice(i, i + 450)) {
+          batch.delete(ref);
+        }
+        await batch.commit();
       }
-      for (const s of subs) {
-        batch.delete(doc(db, 'workspaces', WORKSPACE_ID, 'submissions', s.id));
-      }
-      await batch.commit();
     },
   };
 }

@@ -219,7 +219,7 @@ export function fileToDataUrl(file: File): Promise<string> {
       }
       const img = new Image();
       img.onload = () => {
-        const maxW = 1240;
+        const maxW = 1100;
         const scale = img.width > maxW ? maxW / img.width : 1;
         const w = Math.max(1, Math.round(img.width * scale));
         const h = Math.max(1, Math.round(img.height * scale));
@@ -234,7 +234,7 @@ export function fileToDataUrl(file: File): Promise<string> {
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, w, h);
         ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/jpeg', 0.82));
+        resolve(canvas.toDataURL('image/jpeg', 0.76));
       };
       img.onerror = () => resolve(raw);
       img.src = raw;

@@ -39,6 +39,11 @@ export function MasterLogView({
   const [query, setQuery] = React.useState('');
   const [categoryFilter, setCategoryFilter] = React.useState<'all' | 'rice_miller' | 'truck_owner'>('all');
   const [expandedIds, setExpandedIds] = React.useState<Set<string>>(new Set());
+  const [visibleLimit, setVisibleLimit] = React.useState(50);
+
+  React.useEffect(() => {
+    setVisibleLimit(50);
+  }, [query, categoryFilter]);
 
   const millById = React.useMemo(() => {
     const map = new Map<string, MillProfile>();
@@ -139,7 +144,7 @@ export function MasterLogView({
           </div>
         ) : (
           <div className="divide-y divide-[var(--border-hairline)]">
-            {filteredSubmissions.map((sub) => {
+            {filteredSubmissions.slice(0, visibleLimit).map((sub) => {
               const mill = sub.millProfileId ? millById.get(sub.millProfileId) : undefined;
               const millDisplay = mill?.millName || sub.millNameSnapshot;
               const displayTitle =
@@ -292,6 +297,20 @@ export function MasterLogView({
                 </div>
               );
             })}
+            {filteredSubmissions.length > visibleLimit && (
+              <div className="px-4 py-3 flex items-center justify-between bg-[var(--bg-raised)]">
+                <span className="text-[12px] text-[var(--text-muted)] font-mono-tabular">
+                  Showing {visibleLimit} of {filteredSubmissions.length} entries
+                </span>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setVisibleLimit((n) => n + 50)}
+                >
+                  Load 50 More
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </div>
