@@ -1,0 +1,638 @@
+import * as React from 'react';
+import {
+  FilePlus2,
+  Layers,
+  History,
+  Settings,
+  Sun,
+  Moon,
+  Database,
+  LogOut,
+  Lock,
+} from 'lucide-react';
+import { Button, FieldLabel, Input } from '@/components/ui/primitives';
+import { QuickEntryWorkspace } from '@/components/QuickEntryWorkspace';
+import { MillProfileModal } from '@/components/MillProfileModal';
+import { PrintPreviewModal } from '@/components/PrintPreviewModal';
+import { PrintLetterheadSheet, type PrintLetterheadProps } from '@/components/PrintLetterheadSheet';
+import type {
+  DispatchDataStore,
+  FlattenedBatchRow,
+  MillProfile,
+  PortalSettings,
+  Submission,
+  SubmissionStatus,
+} from '@/types/dispatch';
+import {
+  buildDemoSeedData,
+  DEFAULT_RICE_MILL_LETTERHEAD,
+  DEFAULT_SETTINGS,
+  exportBackupPayload,
+  localDispatchStore,
+  restoreBackupPayload,
+} from '@/services/storageService';
+import {
+  createFirestoreDispatchStore,
+  getFirebaseAuthState,
+  isFirebaseConfigured,
+  signInFirebaseCounter,
+  signOutFirebaseCounter,
+} from '@/services/firebaseStore';
+import { cn, formatBatchWindowLabel } from '@/lib/utils';
+
+const BatchQueueView = React.lazy(() =>
+  import('@/components/BatchQueueView').then((m) => ({ default: m.BatchQueueView }))
+);
+const MasterLogView = React.lazy(() =>
+  import('@/components/MasterLogView').then((m) => ({ default: m.MasterLogView }))
+);
+const MillProfilesAndSettingsView = React.lazy(() =>
+  import('@/components/MillProfilesAndSettingsView').then((m) => ({
+    default: m.MillProfilesAndSettingsView,
+  }))
+);
+
+type TabKey = 'entry' | 'batches' | 'log' | 'settings';
+
+interface ActivePrintJob {
+  title: string;
+  subtitle: string;
+  sheetProps: PrintLetterheadProps;
+  totalAmount?: number;
+  submissionId?: string;
+  isAlreadySent?: boolean;
+}
+
+export function App() {
+  const firebaseEnabled = isFirebaseConfigured();
+  const [authReady, setAuthReady] = React.useState(!firebaseEnabled);
+  const [authUserEmail, setAuthUserEmail] = React.useState<string | null>(null);
+  const [loginEmail, setLoginEmail] = React.useState('');
+  const [loginPassword, setLoginPassword] = React.useState('');
+  const [loginError, setLoginError] = React.useState<string | null>(null);
+  const [loggingIn, setLoggingIn] = React.useState(false);
+
+  const activeStore = React.useMemo<DispatchDataStore>(() => {
+    if (firebaseEnabled && authUserEmail) {
+      return createFirestoreDispatchStore();
+    }
+    return localDispatchStore;
+  }, [firebaseEnabled, authUserEmail]);
+
+  const [activeTab, setActiveTab] = React.useState<TabKey>('entry');
+  const [darkMode, setDarkMode] = React.useState<boolean>(() => {
+    try {
+      return localStorage.getItem('gps_portal_theme') === 'dark';
+    } catch {
+      return false;
+    }
+  });
+
+  const [mills, setMills] = React.useState<MillProfile[]>([]);
+  const [submissions, setSubmissions] = React.useState<Submission[]>([]);
+  const [settings, setSettings] = React.useState<PortalSettings>(DEFAULT_SETTINGS);
+  const [loaded, setLoaded] = React.useState(false);
+
+  const [selectedBatchWindow, setSelectedBatchWindow] = React.useState<
+    'batch_1_2pm' | 'batch_2_6pm'
+  >(() => (new Date().getHours() < 14 ? 'batch_1_2pm' : 'batch_2_6pm'));
+
+  const [millModalOpen, setMillModalOpen] = React.useState(false);
+  const [editingMill, setEditingMill] = React.useState<MillProfile | null>(null);
+
+  const [printPreviewOpen, setPrintPreviewOpen] = React.useState(false);
+  const [activePrintJob, setActivePrintJob] = React.useState<ActivePrintJob | null>(null);
+
+  React.useEffect(() => {
+    document.documentElement.classList.toggle('dark', darkMode);
+    try {
+      localStorage.setItem('gps_portal_theme', darkMode ? 'dark' : 'light');
+    } catch {
+      // ignore storage errors
+    }
+  }, [darkMode]);
+
+  React.useEffect(() => {
+    if (!firebaseEnabled) return;
+    void getFirebaseAuthState().then((res) => {
+      setAuthUserEmail(res.email);
+      setAuthReady(true);
+    });
+  }, [firebaseEnabled]);
+
+  const refreshAll = React.useCallback(async () => {
+    if (firebaseEnabled && !authUserEmail) return;
+    const [loadedMills, loadedSubs, loadedSettings] = await Promise.all([
+      activeStore.listMillProfiles(),
+      activeStore.listSubmissions(),
+      activeStore.getSettings(),
+    ]);
+    setMills(loadedMills);
+    setSubmissions(loadedSubs);
+    setSettings(loadedSettings);
+    setLoaded(true);
+  }, [activeStore, firebaseEnabled, authUserEmail]);
+
+  React.useEffect(() => {
+    if (authReady && (!firebaseEnabled || authUserEmail)) {
+      void refreshAll();
+    }
+  }, [authReady, firebaseEnabled, authUserEmail, refreshAll]);
+
+  const handleFirebaseLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError(null);
+    setLoggingIn(true);
+    try {
+      await signInFirebaseCounter(loginEmail.trim(), loginPassword);
+      const state = await getFirebaseAuthState();
+      setAuthUserEmail(state.email);
+    } catch (err) {
+      setLoginError(err instanceof Error ? err.message : 'Sign-in failed');
+    } finally {
+      setLoggingIn(false);
+    }
+  };
+
+  const handleSaveMillProfile = async (profile: MillProfile) => {
+    await activeStore.saveMillProfile(profile);
+    await refreshAll();
+  };
+
+  const handleDeleteMillProfile = async (id: string) => {
+    await activeStore.deleteMillProfile(id);
+    await refreshAll();
+  };
+
+  const handleSaveSubmission = async (submission: Submission) => {
+    await activeStore.saveSubmission(submission);
+    await refreshAll();
+  };
+
+  const handleUpdateSubmissionStatus = async (id: string, status: SubmissionStatus) => {
+    await activeStore.updateSubmissionStatus(id, status);
+    await refreshAll();
+  };
+
+  const handleMarkBatchSent = async (submissionIds: string[]) => {
+    await activeStore.updateSubmissionsStatus(submissionIds, 'sent');
+    await refreshAll();
+  };
+
+  const handleDeleteSubmission = async (id: string) => {
+    await activeStore.deleteSubmission(id);
+    await refreshAll();
+  };
+
+  const handleSaveSettings = async (next: PortalSettings) => {
+    await activeStore.saveSettings(next);
+    await refreshAll();
+  };
+
+  const handleExportBackup = async () => {
+    const json = await exportBackupPayload(activeStore);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `gps-portal-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportBackup = async (rawJson: string) => {
+    const res = await restoreBackupPayload(activeStore, rawJson);
+    await refreshAll();
+    return res;
+  };
+
+  const handleLoadDemoData = async () => {
+    const { mills: demoMills, submissions: demoSubs } = buildDemoSeedData();
+    for (const m of demoMills) {
+      await activeStore.saveMillProfile(m);
+    }
+    for (const s of demoSubs) {
+      await activeStore.saveSubmission(s);
+    }
+    await refreshAll();
+  };
+
+  const handleClearAllData = async () => {
+    await activeStore.clearAll();
+    await refreshAll();
+  };
+
+  const openSubmissionPrintPreview = (sub: Submission, overrideMill?: MillProfile) => {
+    const mill =
+      overrideMill ??
+      (sub.millProfileId ? mills.find((m) => m.id === sub.millProfileId) : undefined);
+    const isRiceMill = sub.category === 'rice_miller';
+
+    const headerUrl = isRiceMill
+      ? mill?.letterheadImageDataUrl || DEFAULT_RICE_MILL_LETTERHEAD
+      : settings.truckOwnerLetterheadUrl;
+
+    const footerUrl = isRiceMill ? mill?.letterheadFooterDataUrl : settings.truckOwnerFooterUrl;
+
+    const mode = isRiceMill
+      ? mill?.letterheadMode ?? 'full_page'
+      : settings.truckOwnerLetterheadMode;
+
+    const topMarginMm = isRiceMill
+      ? mill?.topMarginMm ?? 74
+      : settings.truckOwnerTopMarginMm;
+
+    setActivePrintJob({
+      title: isRiceMill
+        ? `Letterhead · ${mill?.millName ?? sub.millNameSnapshot ?? 'Rice Miller'}`
+        : 'Truck Owner Letterhead',
+      subtitle: isRiceMill
+        ? `Miller ID: ${sub.millerId || '-'} · Ready for ${settings.gpsProviderGroupName}`
+        : formatBatchWindowLabel(sub.batchWindow),
+      sheetProps: {
+        category: sub.category,
+        millerId: sub.millerId,
+        letterheadHeaderUrl: headerUrl,
+        letterheadFooterUrl: footerUrl,
+        letterheadMode: mode,
+        topMarginMm,
+        createdAt: sub.createdAt,
+        vehicles: sub.vehicles,
+        settings,
+      },
+      totalAmount: sub.totalAmount,
+      submissionId: sub.id,
+      isAlreadySent: sub.status === 'sent',
+    });
+    setPrintPreviewOpen(true);
+  };
+
+  const openBatchPrintPreview = (
+    batchWindow: 'batch_1_2pm' | 'batch_2_6pm',
+    rows: FlattenedBatchRow[]
+  ) => {
+    const label = formatBatchWindowLabel(batchWindow);
+    setActivePrintJob({
+      title: 'Consolidated Truck Owner Batch Sheet',
+      subtitle: `${label} · ${rows.length} vehicle${rows.length === 1 ? '' : 's'} · Ready for ${settings.gpsProviderGroupName}`,
+      sheetProps: {
+        category: 'truck_owner',
+        millerId: settings.truckOwnerDefaultIdLabel,
+        letterheadHeaderUrl: settings.truckOwnerLetterheadUrl,
+        letterheadFooterUrl: settings.truckOwnerFooterUrl,
+        letterheadMode: settings.truckOwnerLetterheadMode,
+        topMarginMm: settings.truckOwnerTopMarginMm,
+        createdAt: new Date().toISOString(),
+        vehicles: rows.map((r) => ({
+          id: r.vehicleId,
+          vehicleNumber: r.vehicleNumber,
+          serialNumber: r.serialNumber,
+          deviceName: r.deviceName,
+        })),
+        settings,
+      },
+    });
+    setPrintPreviewOpen(true);
+  };
+
+  const handlePrintNow = async () => {
+    if (activePrintJob?.submissionId && !activePrintJob.isAlreadySent) {
+      await handleUpdateSubmissionStatus(activePrintJob.submissionId, 'printed');
+    }
+    window.print();
+  };
+
+  const pendingTruckVehiclesCount = React.useMemo(
+    () =>
+      submissions
+        .filter((s) => s.category === 'truck_owner' && s.status === 'pending')
+        .reduce((sum, s) => sum + s.vehicles.length, 0),
+    [submissions]
+  );
+
+  const navItems: Array<{
+    key: TabKey;
+    label: string;
+    icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+    count?: number;
+  }> = [
+    { key: 'entry', label: 'Quick Entry', icon: FilePlus2 },
+    {
+      key: 'batches',
+      label: 'Batches',
+      icon: Layers,
+      count: pendingTruckVehiclesCount > 0 ? pendingTruckVehiclesCount : undefined,
+    },
+    {
+      key: 'log',
+      label: 'Master Log',
+      icon: History,
+      count: submissions.length > 0 ? submissions.length : undefined,
+    },
+    { key: 'settings', label: 'Mills & Settings', icon: Settings },
+  ];
+
+  // If Firebase cloud sync is enabled, require operator authentication
+  if (firebaseEnabled && !authReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-page)] text-[var(--text-secondary)] text-[14px]">
+        Connecting to counter workspace...
+      </div>
+    );
+  }
+
+  if (firebaseEnabled && !authUserEmail) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-page)] p-4 text-[var(--text-primary)]">
+        <form
+          onSubmit={handleFirebaseLogin}
+          className="w-full max-w-sm rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4"
+        >
+          <div className="flex items-center gap-2.5">
+            <div className="h-8 w-8 rounded-[6px] bg-[var(--accent-ink)] text-[var(--accent-ink-fg)] flex items-center justify-center font-mono-tabular text-[12px] font-semibold">
+              GP
+            </div>
+            <div>
+              <h1 className="text-[15px] font-semibold">Counter Operator Sign In</h1>
+              <p className="text-[12px] text-[var(--text-muted)]">
+                Markfed GPS Dispatch · Firebase Sync
+              </p>
+            </div>
+          </div>
+
+          {loginError && (
+            <div className="rounded-[6px] border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3 py-2 text-[12px] text-[var(--status-danger)]">
+              {loginError}
+            </div>
+          )}
+
+          <div>
+            <FieldLabel htmlFor="login-email">Operator Email</FieldLabel>
+            <Input
+              id="login-email"
+              type="email"
+              value={loginEmail}
+              onChange={(e) => setLoginEmail(e.target.value)}
+              placeholder="counter@example.com"
+              required
+              autoFocus
+            />
+          </div>
+
+          <div>
+            <FieldLabel htmlFor="login-password">Password</FieldLabel>
+            <Input
+              id="login-password"
+              type="password"
+              value={loginPassword}
+              onChange={(e) => setLoginPassword(e.target.value)}
+              required
+            />
+          </div>
+
+          <Button type="submit" variant="primary" className="w-full" disabled={loggingIn}>
+            <Lock className="w-4 h-4" strokeWidth={1.75} />
+            {loggingIn ? 'Signing in...' : 'Sign In'}
+          </Button>
+        </form>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <div className="no-print min-h-screen flex flex-col bg-[var(--bg-page)] text-[var(--text-primary)]">
+        {/* Top Utility Bar */}
+        <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+          <div className="mx-auto max-w-[1280px] px-4 sm:px-6">
+            <div className="flex h-14 items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="h-7 w-7 rounded-[6px] bg-[var(--accent-ink)] text-[var(--accent-ink-fg)] flex items-center justify-center font-mono-tabular text-[12px] font-semibold shrink-0">
+                  GP
+                </div>
+                <div className="min-w-0">
+                  <h1 className="text-[14px] sm:text-[15px] font-semibold tracking-tight text-[var(--text-primary)] truncate leading-tight">
+                    GPS Recharge & Dispatch
+                  </h1>
+                  <p className="text-[11px] text-[var(--text-muted)] truncate leading-tight">
+                    Markfed KMS · Kawardha Counter
+                  </p>
+                </div>
+              </div>
+
+              {/* Desktop Navigation */}
+              <nav aria-label="Primary" className="hidden md:flex items-center gap-1">
+                {navItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => setActiveTab(item.key)}
+                      className={cn(
+                        'inline-flex items-center gap-2 h-8 px-3 rounded-[6px] text-[13px] font-medium cursor-pointer transition-colors',
+                        active
+                          ? 'bg-[var(--bg-raised)] text-[var(--text-primary)] border border-[var(--border-strong)]'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] border border-transparent'
+                      )}
+                    >
+                      <Icon className="w-4 h-4" strokeWidth={1.75} />
+                      <span>{item.label}</span>
+                      {typeof item.count === 'number' && (
+                        <span className="font-mono-tabular text-[11px] rounded-[4px] bg-[var(--bg-sunken)] border border-[var(--border-hairline)] px-1.5 py-0.5 leading-none text-[var(--text-secondary)]">
+                          {item.count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </nav>
+
+              <div className="flex items-center gap-2">
+                {loaded && mills.length === 0 && submissions.length === 0 && (
+                  <Button size="sm" variant="secondary" onClick={handleLoadDemoData}>
+                    <Database className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span className="hidden sm:inline">Load Demo</span>
+                    <span className="sm:hidden">Demo</span>
+                  </Button>
+                )}
+
+                {firebaseEnabled && authUserEmail && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    title={`Signed in as ${authUserEmail}`}
+                    onClick={async () => {
+                      await signOutFirebaseCounter();
+                      setAuthUserEmail(null);
+                    }}
+                  >
+                    <LogOut className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span className="hidden lg:inline">Sign Out</span>
+                  </Button>
+                )}
+
+                <button
+                  type="button"
+                  aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+                  onClick={() => setDarkMode((d) => !d)}
+                  className="h-8 w-8 inline-flex items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] cursor-pointer"
+                >
+                  {darkMode ? (
+                    <Sun className="w-4 h-4" strokeWidth={1.75} />
+                  ) : (
+                    <Moon className="w-4 h-4" strokeWidth={1.75} />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Mobile Horizontal Navigation */}
+            <nav
+              aria-label="Mobile Navigation"
+              className="flex md:hidden items-center gap-1 pb-2 overflow-x-auto"
+            >
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => setActiveTab(item.key)}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[6px] text-[12px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors',
+                      active
+                        ? 'bg-[var(--bg-raised)] text-[var(--text-primary)] border border-[var(--border-strong)]'
+                        : 'text-[var(--text-secondary)] border border-transparent'
+                    )}
+                  >
+                    <Icon className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>{item.label}</span>
+                    {typeof item.count === 'number' && (
+                      <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                        ({item.count})
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+        </header>
+
+        {/* Main Workspace */}
+        <main className="mx-auto w-full max-w-[1280px] flex-1 px-4 sm:px-6 py-5">
+          {activeTab === 'entry' && (
+            <QuickEntryWorkspace
+              mills={mills}
+              submissions={submissions}
+              settings={settings}
+              onSaveSubmission={handleSaveSubmission}
+              onCreateMillProfile={handleSaveMillProfile}
+              onOpenPrintPreview={openSubmissionPrintPreview}
+              onGoToBatch={(win) => {
+                setSelectedBatchWindow(win);
+                setActiveTab('batches');
+              }}
+            />
+          )}
+
+          <React.Suspense
+            fallback={
+              <div className="py-12 text-center text-[13px] text-[var(--text-muted)]">
+                Loading view...
+              </div>
+            }
+          >
+            {activeTab === 'batches' && (
+              <BatchQueueView
+                submissions={submissions}
+                settings={settings}
+                selectedWindow={selectedBatchWindow}
+                onSelectWindow={setSelectedBatchWindow}
+                onOpenBatchPrintPreview={openBatchPrintPreview}
+                onMarkBatchSent={handleMarkBatchSent}
+              />
+            )}
+
+            {activeTab === 'log' && (
+              <MasterLogView
+                submissions={submissions}
+                mills={mills}
+                onOpenPrintPreview={(sub) => openSubmissionPrintPreview(sub)}
+                onUpdateStatus={handleUpdateSubmissionStatus}
+                onDeleteSubmission={handleDeleteSubmission}
+              />
+            )}
+
+            {activeTab === 'settings' && (
+              <MillProfilesAndSettingsView
+                mills={mills}
+                settings={settings}
+                onAddMill={() => {
+                  setEditingMill(null);
+                  setMillModalOpen(true);
+                }}
+                onEditMill={(mill) => {
+                  setEditingMill(mill);
+                  setMillModalOpen(true);
+                }}
+                onDeleteMill={handleDeleteMillProfile}
+                onSaveSettings={handleSaveSettings}
+                onExportBackup={handleExportBackup}
+                onImportBackup={handleImportBackup}
+                onLoadDemoData={handleLoadDemoData}
+                onClearAllData={handleClearAllData}
+                storageLabel={
+                  firebaseEnabled && authUserEmail
+                    ? `Firebase Spark (${authUserEmail})`
+                    : 'Browser LocalStorage'
+                }
+              />
+            )}
+          </React.Suspense>
+        </main>
+      </div>
+
+      {/* Modals */}
+      <MillProfileModal
+        open={millModalOpen}
+        onOpenChange={setMillModalOpen}
+        initialProfile={editingMill}
+        onSave={handleSaveMillProfile}
+      />
+
+      {activePrintJob && (
+        <PrintPreviewModal
+          open={printPreviewOpen}
+          onOpenChange={setPrintPreviewOpen}
+          title={activePrintJob.title}
+          subtitle={activePrintJob.subtitle}
+          sheetProps={activePrintJob.sheetProps}
+          totalAmount={activePrintJob.totalAmount}
+          onPrint={handlePrintNow}
+          isAlreadySent={activePrintJob.isAlreadySent}
+          onMarkSent={
+            activePrintJob.submissionId
+              ? async () => {
+                  await handleUpdateSubmissionStatus(activePrintJob.submissionId!, 'sent');
+                  setActivePrintJob((prev) => (prev ? { ...prev, isAlreadySent: true } : null));
+                }
+              : undefined
+          }
+        />
+      )}
+
+      {/* Hidden on screen, sole output on @media print */}
+      {activePrintJob && (
+        <div className="hidden print-only-portal">
+          <PrintLetterheadSheet {...activePrintJob.sheetProps} />
+        </div>
+      )}
+    </>
+  );
+}
+
+export default App;

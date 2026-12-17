@@ -1,0 +1,100 @@
+export type SubmissionCategory = 'rice_miller' | 'truck_owner';
+
+export type BatchWindow = 'immediate' | 'batch_1_2pm' | 'batch_2_6pm';
+
+export type SubmissionStatus = 'pending' | 'printed' | 'sent';
+
+export type LetterheadMode = 'header_banner' | 'full_page';
+
+export interface KawardhaDeviceRecord {
+  id: string;
+  vehicleNumber: string;
+  entityName: string;
+  deviceName: string;
+  deviceType: string;
+  trackingCode: string;
+  expiryDate: string;
+  isActive: boolean;
+}
+
+export interface MillProfile {
+  id: string;
+  millName: string;
+  millerId: string;
+  letterheadImageDataUrl: string;
+  letterheadFooterDataUrl?: string;
+  letterheadMode: LetterheadMode;
+  topMarginMm: number;
+  letterheadHasSignature?: boolean;
+  defaultContactName: string;
+  defaultWhatsapp: string;
+  createdAt: string;
+}
+
+export interface VehicleRow {
+  id: string;
+  vehicleNumber: string;
+  serialNumber: string;
+  deviceName: string;
+}
+
+export interface Submission {
+  id: string;
+  category: SubmissionCategory;
+  /** INTERNAL ONLY — never rendered on printed letterhead, PNG export, or PDF output */
+  customerName: string;
+  whatsappNumber: string;
+  millProfileId: string | null;
+  millNameSnapshot?: string;
+  millerId: string;
+  ratePerVehicle: number;
+  totalAmount: number;
+  batchWindow: BatchWindow;
+  status: SubmissionStatus;
+  createdAt: string;
+  vehicles: VehicleRow[];
+}
+
+export interface PortalSettings {
+  riceMillerRate: number;
+  truckOwnerRate: number;
+  truckOwnerLetterheadUrl: string;
+  truckOwnerFooterUrl: string;
+  truckOwnerLetterheadMode: LetterheadMode;
+  truckOwnerTopMarginMm: number;
+  truckOwnerLetterheadHasSignature: boolean;
+  truckOwnerDefaultIdLabel: string;
+  gpsProviderGroupName: string;
+  dmoOfficeLine1: string;
+  dmoOfficeLine2: string;
+  dmoSubject: string;
+  gpsProviderName: string;
+}
+
+export interface FlattenedBatchRow {
+  serialIndex: number;
+  submissionId: string;
+  vehicleId: string;
+  vehicleNumber: string;
+  serialNumber: string;
+  deviceName: string;
+  /** Shown only in the counter UI; stripped automatically when printing */
+  internalCustomerName: string;
+  whatsappNumber: string;
+  status: SubmissionStatus;
+  createdAt: string;
+}
+
+export interface DispatchDataStore {
+  listMillProfiles(): Promise<MillProfile[]>;
+  saveMillProfile(profile: MillProfile): Promise<MillProfile>;
+  deleteMillProfile(id: string): Promise<void>;
+  listSubmissions(): Promise<Submission[]>;
+  saveSubmission(submission: Submission): Promise<Submission>;
+  updateSubmissionStatus(id: string, status: SubmissionStatus): Promise<void>;
+  updateSubmissionsStatus(ids: string[], status: SubmissionStatus): Promise<void>;
+  deleteSubmission(id: string): Promise<void>;
+  getSettings(): Promise<PortalSettings>;
+  saveSettings(settings: PortalSettings): Promise<PortalSettings>;
+  clearAll(): Promise<void>;
+}

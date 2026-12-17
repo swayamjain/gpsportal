@@ -1,0 +1,17 @@
+{
+  "name": "Markfed GPS Dispatch Portal",
+  "short_name": "GPS Dispatch",
+  "description": "Kawardha counter portal for Rice Miller and Truck Owner GPS recharge & DMO letterhead dispatch",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#fafafa",
+  "theme_color": "#171717",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
