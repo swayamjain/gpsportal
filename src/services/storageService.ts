@@ -245,6 +245,42 @@ export function fileToDataUrl(file: File): Promise<string> {
 }
 
 /** Generates realistic demo entries using actual Kawardha vehicles from DeviceDataList.xlsx */
+export function isDemoMillRecord(m: MillProfile): boolean {
+  return Boolean(
+    m.isDemo ||
+      (m.millName === 'Maa Ambey Rice Mill (Dharampura)' &&
+        m.millerId === 'MA572067' &&
+        m.defaultWhatsapp === '9713117797')
+  );
+}
+
+export function isDemoSubmissionRecord(s: Submission): boolean {
+  if (s.isDemo) return true;
+  if (
+    s.customerName === 'Mahendra Chandravanshi' &&
+    s.whatsappNumber === '9329633101' &&
+    s.vehicles.some((v) => v.vehicleNumber === 'CG09JU5668')
+  ) {
+    return true;
+  }
+  if (
+    s.customerName === 'Suresh Verma' &&
+    s.whatsappNumber === '9302259000' &&
+    s.vehicles.some((v) => v.vehicleNumber === 'CG09JE7760')
+  ) {
+    return true;
+  }
+  if (
+    s.customerName === 'Maa Ambey Rice Mill (Dharampura)' &&
+    s.millerId === 'MA572067' &&
+    s.vehicles.length === 2 &&
+    s.vehicles[0]?.serialNumber === '863221046095509'
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function buildDemoSeedData(): {
   mills: MillProfile[];
   submissions: Submission[];
@@ -289,6 +325,7 @@ export function buildDemoSeedData(): {
       defaultContactName: '',
       defaultWhatsapp: '9713117797',
       createdAt: morningIso,
+      isDemo: true,
     },
   ];
 
@@ -306,6 +343,7 @@ export function buildDemoSeedData(): {
       batchWindow: 'immediate',
       status: 'sent',
       createdAt: morningIso,
+      isDemo: true,
       vehicles: [
         {
           id: createUuid(),
@@ -333,6 +371,7 @@ export function buildDemoSeedData(): {
       batchWindow: 'batch_1_2pm',
       status: 'pending',
       createdAt: noonIso,
+      isDemo: true,
       vehicles: [
         {
           id: createUuid(),
@@ -360,6 +399,7 @@ export function buildDemoSeedData(): {
       batchWindow: 'batch_2_6pm',
       status: 'pending',
       createdAt: afternoonIso,
+      isDemo: true,
       vehicles: [
         {
           id: createUuid(),

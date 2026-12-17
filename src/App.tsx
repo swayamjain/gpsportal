@@ -9,6 +9,7 @@ import {
   Database,
   LogOut,
   Lock,
+  X,
 } from 'lucide-react';
 import { Button, FieldLabel, Input } from '@/components/ui/primitives';
 import { QuickEntryWorkspace } from '@/components/QuickEntryWorkspace';
@@ -28,6 +29,8 @@ import {
   DEFAULT_RICE_MILL_LETTERHEAD,
   DEFAULT_SETTINGS,
   exportBackupPayload,
+  isDemoMillRecord,
+  isDemoSubmissionRecord,
   localDispatchStore,
   restoreBackupPayload,
 } from '@/services/storageService';
@@ -226,6 +229,24 @@ export function App() {
       await activeStore.saveSubmission(s);
     }
     await refreshAll();
+  };
+
+  const hasDemoData = React.useMemo(
+    () => mills.some(isDemoMillRecord) || submissions.some(isDemoSubmissionRecord),
+    [mills, submissions]
+  );
+
+  const handleExitDemoData = async () => {
+    const demoMills = mills.filter(isDemoMillRecord);
+    const demoSubs = submissions.filter(isDemoSubmissionRecord);
+    await Promise.all([
+      ...demoMills.map((m) => activeStore.deleteMillProfile(m.id)),
+      ...demoSubs.map((s) => activeStore.deleteSubmission(s.id)),
+    ]);
+    const demoMillIds = new Set(demoMills.map((m) => m.id));
+    const demoSubIds = new Set(demoSubs.map((s) => s.id));
+    setMills((prev) => prev.filter((m) => !demoMillIds.has(m.id)));
+    setSubmissions((prev) => prev.filter((s) => !demoSubIds.has(s.id)));
   };
 
   const handleClearAllData = async () => {
@@ -461,12 +482,21 @@ export function App() {
               </nav>
 
               <div className="flex items-center gap-2">
-                {loaded && mills.length === 0 && submissions.length === 0 && (
-                  <Button size="sm" variant="secondary" onClick={handleLoadDemoData}>
-                    <Database className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    <span className="hidden sm:inline">Load Demo</span>
-                    <span className="sm:hidden">Demo</span>
+                {loaded && hasDemoData ? (
+                  <Button size="sm" variant="danger" onClick={handleExitDemoData}>
+                    <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>Exit Demo</span>
                   </Button>
+                ) : (
+                  loaded &&
+                  mills.length === 0 &&
+                  submissions.length === 0 && (
+                    <Button size="sm" variant="secondary" onClick={handleLoadDemoData}>
+                      <Database className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      <span className="hidden sm:inline">Load Demo</span>
+                      <span className="sm:hidden">Demo</span>
+                    </Button>
+                  )
                 )}
 
                 {firebaseEnabled && authUserEmail && (

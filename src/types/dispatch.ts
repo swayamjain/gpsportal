@@ -29,6 +29,7 @@ export interface MillProfile {
   defaultContactName: string;
   defaultWhatsapp: string;
   createdAt: string;
+  isDemo?: boolean;
 }
 
 export interface VehicleRow {
@@ -53,6 +54,7 @@ export interface Submission {
   status: SubmissionStatus;
   createdAt: string;
   vehicles: VehicleRow[];
+  isDemo?: boolean;
 }
 
 export interface PortalSettings {
