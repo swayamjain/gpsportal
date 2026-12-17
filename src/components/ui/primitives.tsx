@@ -57,7 +57,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
     <input
       ref={ref}
       className={cn(
-        'h-9 w-full rounded-[8px] border bg-[var(--bg-surface)] px-3 text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-[border-color,background-color] duration-150 disabled:opacity-50',
+        'h-9 w-full rounded-[8px] border bg-[var(--bg-surface)] px-3 text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-placeholder)] transition-[border-color,background-color] duration-150 disabled:opacity-50',
         invalid
           ? 'border-[var(--status-danger)]'
           : 'border-[var(--border-hairline)] hover:border-[var(--border-strong)] focus:border-[var(--text-primary)]',
@@ -77,7 +77,7 @@ export const Textarea = React.forwardRef<
   <textarea
     ref={ref}
     className={cn(
-      'w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)] focus:border-[var(--text-primary)] transition-[border-color] duration-150',
+      'w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-placeholder)] hover:border-[var(--border-strong)] focus:border-[var(--text-primary)] transition-[border-color] duration-150',
       className
     )}
     {...props}

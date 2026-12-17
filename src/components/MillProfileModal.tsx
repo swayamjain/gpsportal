@@ -1,9 +1,9 @@
 import * as React from 'react';
-import { Upload, RotateCcw, Image as ImageIcon } from 'lucide-react';
-import { Button, FieldLabel, Input, Modal, SegmentedOptionButton } from '@/components/ui/primitives';
+import { Button, FieldLabel, Input, Modal } from '@/components/ui/primitives';
+import { LetterheadUploader } from '@/components/LetterheadUploader';
 import type { LetterheadMode, MillProfile } from '@/types/dispatch';
 import { createUuid, normalizeWhatsappNumber } from '@/lib/utils';
-import { DEFAULT_RICE_MILL_LETTERHEAD, fileToDataUrl } from '@/services/storageService';
+import { DEFAULT_RICE_MILL_LETTERHEAD } from '@/services/storageService';
 
 interface MillProfileModalProps {
   open: boolean;
@@ -61,20 +61,6 @@ export function MillProfileModal({
     }
     setError(null);
   }, [open, initialProfile]);
-
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const dataUrl = await fileToDataUrl(file);
-      setLetterheadMode('full_page');
-      setTopMarginMm(74);
-      setLetterheadImageDataUrl(dataUrl);
-      setLetterheadFooterDataUrl(undefined);
-    } catch {
-      setError('Could not load the selected image file. Try a PNG or JPG image.');
-    }
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -179,101 +165,29 @@ export function MillProfileModal({
           </div>
         </div>
 
-        {/* Variable Letterhead Image Upload */}
-        <div className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] p-3 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="text-[13px] font-medium text-[var(--text-primary)]">
-                Mill Letterhead Image
-              </div>
-              <div className="text-[12px] text-[var(--text-muted)]">
-                Upload a clean full-page A4 letterhead or cropped header banner
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-page)] cursor-pointer">
-                <Upload className="w-3.5 h-3.5" strokeWidth={1.75} />
-                Upload Image
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="sr-only"
-                  onChange={handleFileChange}
-                />
-              </label>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  setLetterheadImageDataUrl(DEFAULT_RICE_MILL_LETTERHEAD);
-                  setLetterheadFooterDataUrl(undefined);
-                  setLetterheadMode('full_page');
-                  setTopMarginMm(74);
-                }}
-              >
-                <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
-                Default
-              </Button>
-            </div>
-          </div>
-
-          <div className="rounded-[6px] border border-[var(--border-hairline)] bg-white p-2 flex items-center justify-center max-h-36 overflow-hidden">
-            {letterheadImageDataUrl ? (
-              <img
-                src={letterheadImageDataUrl}
-                alt="Selected mill letterhead preview"
-                className="max-h-32 w-auto object-contain"
-              />
-            ) : (
-              <div className="flex items-center gap-2 text-[12px] text-[#71717a] py-6">
-                <ImageIcon className="w-4 h-4" strokeWidth={1.75} />
-                No image selected
-              </div>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div
-              role="radiogroup"
-              aria-label="Letterhead placement mode"
-              className="inline-flex items-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] p-0.5"
-            >
-              <SegmentedOptionButton
-                active={letterheadMode === 'header_banner'}
-                onClick={() => setLetterheadMode('header_banner')}
-              >
-                Header Banner
-              </SegmentedOptionButton>
-              <SegmentedOptionButton
-                active={letterheadMode === 'full_page'}
-                onClick={() => setLetterheadMode('full_page')}
-              >
-                Full-Page A4
-              </SegmentedOptionButton>
-            </div>
-
-            {letterheadMode === 'full_page' && (
-              <div className="flex items-center gap-2">
-                <label
-                  htmlFor="mill-top-margin"
-                  className="text-[12px] text-[var(--text-secondary)]"
-                >
-                  Top safe zone (mm)
-                </label>
-                <Input
-                  id="mill-top-margin"
-                  type="number"
-                  mono
-                  min={20}
-                  max={130}
-                  value={topMarginMm}
-                  onChange={(e) => setTopMarginMm(Number(e.target.value) || 64)}
-                  className="w-20 h-8 text-[13px]"
-                />
-              </div>
-            )}
-          </div>
-        </div>
+        {/* Variable Letterhead Image Upload (Drag & Drop + Camera) */}
+        <LetterheadUploader
+          title="Mill Letterhead Image"
+          subtitle="Full-Page A4"
+          imageUrl={letterheadImageDataUrl}
+          isDefault={letterheadImageDataUrl === DEFAULT_RICE_MILL_LETTERHEAD}
+          mode={letterheadMode}
+          topMarginMm={topMarginMm}
+          onTopMarginChange={setTopMarginMm}
+          topMarginInputId="mill-top-margin"
+          onImageSelected={(dataUrl) => {
+            setLetterheadMode('full_page');
+            setTopMarginMm(74);
+            setLetterheadImageDataUrl(dataUrl);
+            setLetterheadFooterDataUrl(undefined);
+          }}
+          onResetDefault={() => {
+            setLetterheadImageDataUrl(DEFAULT_RICE_MILL_LETTERHEAD);
+            setLetterheadFooterDataUrl(undefined);
+            setLetterheadMode('full_page');
+            setTopMarginMm(74);
+          }}
+        />
 
         <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-hairline)]">
           <Button variant="ghost" onClick={() => onOpenChange(false)}>

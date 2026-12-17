@@ -125,18 +125,19 @@ export function BatchQueueView({
   return (
     <div className="space-y-4">
       {/* Header Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
         <div
           role="radiogroup"
           aria-label="Truck Owner Batch Window"
-          className="inline-flex flex-wrap items-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] p-1 gap-1 max-w-full"
+          className="grid grid-cols-2 sm:inline-flex items-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] p-1 gap-1 w-full sm:w-auto"
         >
           <SegmentedOptionButton
             active={selectedWindow === 'batch_1_2pm'}
             onClick={() => onSelectWindow('batch_1_2pm')}
           >
-            <Clock className="w-3.5 h-3.5" strokeWidth={1.75} />
-            Batch 1 (Up to 2:00 PM)
+            <Clock className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+            <span className="hidden sm:inline">Batch 1 (Up to 2:00 PM)</span>
+            <span className="sm:hidden">Batch 1 (2 PM)</span>
             <span className="ml-1 font-mono-tabular text-[12px] text-[var(--text-muted)]">
               {batch1Count}
             </span>
@@ -145,8 +146,9 @@ export function BatchQueueView({
             active={selectedWindow === 'batch_2_6pm'}
             onClick={() => onSelectWindow('batch_2_6pm')}
           >
-            <Clock className="w-3.5 h-3.5" strokeWidth={1.75} />
-            Batch 2 (2:00 – 6:00 PM)
+            <Clock className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+            <span className="hidden sm:inline">Batch 2 (2:00 – 6:00 PM)</span>
+            <span className="sm:hidden">Batch 2 (6 PM)</span>
             <span className="ml-1 font-mono-tabular text-[12px] text-[var(--text-muted)]">
               {batch2Count}
             </span>
@@ -192,7 +194,7 @@ export function BatchQueueView({
       </div>
 
       {/* Batch Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 sm:px-4">
         <div className="flex flex-wrap items-center gap-3 text-[13px]">
           <span className="font-semibold text-[var(--text-primary)]">
             {flattenedRows.length} vehicle{flattenedRows.length === 1 ? '' : 's'}

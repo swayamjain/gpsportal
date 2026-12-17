@@ -219,7 +219,7 @@ export function MasterLogView({
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5 ml-10 sm:ml-0">
+                    <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
                       <Button
                         size="sm"
                         variant="secondary"

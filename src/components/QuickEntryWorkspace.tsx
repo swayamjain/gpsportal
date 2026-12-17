@@ -11,11 +11,10 @@ import {
   Search,
   ChevronDown,
   Lock,
-  Upload,
-  RotateCcw,
   Database,
 } from 'lucide-react';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
+import { LetterheadUploader } from '@/components/LetterheadUploader';
 import {
   Badge,
   Button,
@@ -48,7 +47,6 @@ import {
 } from '@/lib/utils';
 import {
   DEFAULT_RICE_MILL_LETTERHEAD,
-  fileToDataUrl,
 } from '@/services/storageService';
 import {
   KAWARDHA_DEVICE_COUNT,
@@ -176,20 +174,6 @@ export function QuickEntryWorkspace({
     setMillHasSignature(false);
     setWhatsappNumber('');
     setFormError(null);
-  };
-
-  const handleMillLetterheadUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const dataUrl = await fileToDataUrl(file);
-      setMillLetterheadMode('full_page');
-      setMillTopMarginMm(74);
-      setMillLetterheadUrl(dataUrl);
-      setMillFooterUrl(undefined);
-    } catch {
-      setFormError('Could not load the selected letterhead image file.');
-    }
   };
 
   // Kawardha autocomplete matches for currently active row
@@ -425,13 +409,13 @@ export function QuickEntryWorkspace({
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-5">
+    <form onSubmit={handleSubmit} className="space-y-3 sm:space-y-5">
       {/* Top Category Switch & Status Banner */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
         <div
           role="radiogroup"
           aria-label="Dispatch Category"
-          className="inline-flex items-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] p-1"
+          className="grid grid-cols-2 sm:inline-flex items-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] p-1 w-full sm:w-auto"
         >
           <SegmentedOptionButton
             active={category === 'rice_miller'}
@@ -457,7 +441,7 @@ export function QuickEntryWorkspace({
           </SegmentedOptionButton>
         </div>
 
-        <div className="flex items-center gap-2 text-[12px] text-[var(--text-secondary)]">
+        <div className="flex items-center justify-between sm:justify-end gap-2 text-[12px] text-[var(--text-secondary)]">
           <Badge variant={category === 'rice_miller' ? 'active' : 'pending'} mono>
             {formatBatchWindowLabel(assignedBatch)}
           </Badge>
@@ -495,10 +479,10 @@ export function QuickEntryWorkspace({
 
       {/* Rice Miller Header OR Truck Owner Header */}
       {category === 'rice_miller' ? (
-        <section className="rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 space-y-4">
+        <section className="rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 sm:p-4 space-y-3 sm:space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border-hairline)]">
             <div className="text-[13px] font-medium text-[var(--text-primary)]">
-              Rice Mill Details & Letterhead
+              Rice Mill &amp; Letterhead
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {mills.length > 0 && (
@@ -623,82 +607,36 @@ export function QuickEntryWorkspace({
             </div>
           </div>
 
-          {/* Inline Mill Letterhead Upload Strip */}
-          <div className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] p-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="h-12 w-20 rounded-[6px] border border-[var(--border-hairline)] bg-white p-1 shrink-0 flex items-center justify-center overflow-hidden">
-                <img
-                  src={millLetterheadUrl}
-                  alt="Mill letterhead preview"
-                  className="max-h-full max-w-full object-contain"
-                />
-              </div>
-              <div className="min-w-0">
-                <div className="text-[13px] font-medium text-[var(--text-primary)]">
-                  {millLetterheadUrl === DEFAULT_RICE_MILL_LETTERHEAD
-                    ? 'Default Reference Letterhead'
-                    : 'Custom Mill Letterhead Uploaded'}
-                </div>
-                <div className="text-[12px] text-[var(--text-muted)] flex flex-wrap items-center gap-x-3 gap-y-1 mt-0.5">
-                  <span>{millLetterheadMode === 'full_page' ? 'Full-Page A4' : 'Header Banner'}</span>
-                  <span>Seal &amp; sign already on letterhead</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {millLetterheadMode === 'full_page' && (
-                <div className="flex items-center gap-1.5 mr-1">
-                  <label
-                    htmlFor="inline-top-mm"
-                    className="text-[12px] text-[var(--text-secondary)]"
-                  >
-                    Top mm
-                  </label>
-                  <Input
-                    id="inline-top-mm"
-                    type="number"
-                    mono
-                    min={20}
-                    max={130}
-                    value={millTopMarginMm}
-                    onChange={(e) => setMillTopMarginMm(Number(e.target.value) || 62)}
-                    className="w-16 h-8 text-[12px]"
-                  />
-                </div>
-              )}
-
-              <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-page)] cursor-pointer">
-                <Upload className="w-3.5 h-3.5" strokeWidth={1.75} />
-                Upload Mill Letterhead
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="sr-only"
-                  onChange={handleMillLetterheadUpload}
-                />
-              </label>
-
-              {millLetterheadUrl !== DEFAULT_RICE_MILL_LETTERHEAD && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    setMillLetterheadUrl(DEFAULT_RICE_MILL_LETTERHEAD);
-                    setMillFooterUrl(undefined);
-                    setMillLetterheadMode('full_page');
-                    setMillTopMarginMm(74);
-                  }}
-                >
-                  <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  Reset
-                </Button>
-              )}
-            </div>
-          </div>
+          {/* Inline Mill Letterhead Dropzone + Camera */}
+          <LetterheadUploader
+            title={
+              millLetterheadUrl === DEFAULT_RICE_MILL_LETTERHEAD
+                ? 'Default Reference Letterhead'
+                : 'Custom Mill Letterhead'
+            }
+            subtitle="Full-Page A4"
+            imageUrl={millLetterheadUrl}
+            isDefault={millLetterheadUrl === DEFAULT_RICE_MILL_LETTERHEAD}
+            mode={millLetterheadMode}
+            topMarginMm={millTopMarginMm}
+            onTopMarginChange={setMillTopMarginMm}
+            topMarginInputId="inline-top-mm"
+            onImageSelected={(dataUrl) => {
+              setMillLetterheadMode('full_page');
+              setMillTopMarginMm(74);
+              setMillLetterheadUrl(dataUrl);
+              setMillFooterUrl(undefined);
+            }}
+            onResetDefault={() => {
+              setMillLetterheadUrl(DEFAULT_RICE_MILL_LETTERHEAD);
+              setMillFooterUrl(undefined);
+              setMillLetterheadMode('full_page');
+              setMillTopMarginMm(74);
+            }}
+          />
         </section>
       ) : (
-        <section className="rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+        <section className="rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 sm:p-4">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
             <div className="md:col-span-6">
               <FieldLabel
@@ -751,17 +689,17 @@ export function QuickEntryWorkspace({
 
       {/* Multi-Vehicle Grid with Kawardha GPS Autocomplete */}
       <section className="rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-visible">
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-[var(--border-hairline)] bg-[var(--bg-raised)] rounded-t-[10px]">
-          <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2.5 sm:py-3 border-b border-[var(--border-hairline)] bg-[var(--bg-raised)] rounded-t-[10px]">
+          <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
-              Vehicles in This Visit
+              Vehicles
             </h2>
             <Badge variant="neutral" mono>
               <Database className="w-3 h-3" strokeWidth={1.75} />
-              {KAWARDHA_DEVICE_COUNT} Kawardha GPS
+              {KAWARDHA_DEVICE_COUNT} Kawardha
             </Badge>
             <span className="text-[12px] text-[var(--text-muted)] hidden lg:inline">
-              Type vehicle or IMEI to auto-fill from Kawardha sheet · Press{' '}
+              Type vehicle or IMEI to auto-fill · Press{' '}
               <kbd className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono-tabular text-[11px]">
                 Enter
               </kbd>{' '}
@@ -769,18 +707,19 @@ export function QuickEntryWorkspace({
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="secondary" onClick={() => setKawardhaDrawerOpen(true)}>
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <Button size="sm" variant="secondary" className="px-2.5 sm:px-3" onClick={() => setKawardhaDrawerOpen(true)}>
               <Search className="w-3.5 h-3.5" strokeWidth={1.75} />
-              Lookup Kawardha
+              <span className="hidden sm:inline">Lookup Kawardha</span>
+              <span className="sm:hidden">Lookup</span>
             </Button>
-            <Button size="sm" variant="secondary" onClick={() => setPasteOpen(true)}>
+            <Button size="sm" variant="secondary" className="px-2.5 sm:px-3" onClick={() => setPasteOpen(true)}>
               <ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.75} />
-              Paste Rows
+              <span>Paste</span>
             </Button>
-            <Button size="sm" variant="secondary" onClick={appendRowAndFocus}>
+            <Button size="sm" variant="secondary" className="px-2.5 sm:px-3" onClick={appendRowAndFocus}>
               <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
-              Add Vehicle
+              <span>Add</span>
             </Button>
           </div>
         </div>
@@ -806,30 +745,27 @@ export function QuickEntryWorkspace({
               <div
                 key={row.id}
                 className={cn(
-                  'relative px-4 py-2 grid grid-cols-1 md:grid-cols-[44px_minmax(0,1.2fr)_minmax(0,1.5fr)_minmax(0,1.1fr)_44px] gap-2 items-start md:items-center transition-colors',
+                  'relative px-3 sm:px-4 py-2.5 sm:py-2 grid grid-cols-2 md:grid-cols-[44px_minmax(0,1.2fr)_minmax(0,1.5fr)_minmax(0,1.1fr)_44px] gap-2 items-start md:items-center transition-colors',
                   hasDuplicate && 'bg-[var(--status-pending-bg)]'
                 )}
               >
-                <div className="flex items-center justify-between md:justify-center">
-                  <span className="font-mono-tabular text-[13px] font-medium text-[var(--text-muted)]">
-                    <span className="md:hidden">Vehicle #</span>
-                    {index + 1}
+                <div className="col-span-2 md:col-span-1 flex items-center justify-between md:justify-center">
+                  <span className="font-mono-tabular text-[12px] sm:text-[13px] font-medium text-[var(--text-muted)]">
+                    <span className="md:hidden">Vehicle #{index + 1}</span>
+                    <span className="hidden md:inline">{index + 1}</span>
                   </span>
                   <button
                     type="button"
                     aria-label={`Remove row ${index + 1}`}
                     onClick={() => removeRow(row.id)}
-                    className="md:hidden h-8 w-8 inline-flex items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:text-[var(--status-danger)] hover:bg-[var(--status-danger-bg)] cursor-pointer"
+                    className="md:hidden h-7 w-7 inline-flex items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:text-[var(--status-danger)] hover:bg-[var(--status-danger-bg)] cursor-pointer"
                   >
-                    <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                   </button>
                 </div>
 
                 {/* Vehicle Number + Kawardha Autocomplete */}
-                <div className="relative">
-                  <label className="md:hidden block text-[11px] font-medium text-[var(--text-muted)] mb-1">
-                    Vehicle Number
-                  </label>
+                <div className="relative col-span-2 md:col-span-1">
                   <Input
                     ref={(el) => {
                       vehicleInputRefs.current[row.id] = el;
@@ -868,13 +804,13 @@ export function QuickEntryWorkspace({
                         setActiveAutocompleteRowId(null);
                       }
                     }}
-                    placeholder="CG09JD1266"
+                    placeholder="Vehicle No (e.g. CG09JD1266)"
                     className="h-9"
                     autoComplete="off"
                   />
 
                   {showSuggestions && (
-                    <div className="absolute left-0 top-[calc(100%+4px)] z-40 w-full min-w-[300px] sm:min-w-[420px] rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1 shadow-[0_6px_20px_rgba(0,0,0,0.14)]">
+                    <div className="absolute left-0 top-[calc(100%+4px)] z-40 w-full max-w-[calc(100vw-32px)] sm:min-w-[420px] rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1 shadow-[0_6px_20px_rgba(0,0,0,0.14)]">
                       <div className="px-2 py-1 text-[11px] font-medium text-[var(--text-muted)] border-b border-[var(--border-hairline)]">
                         Kawardha GPS Matches (Enter or click to fill)
                       </div>
@@ -933,10 +869,7 @@ export function QuickEntryWorkspace({
                   )}
                 </div>
 
-                <div>
-                  <label className="md:hidden block text-[11px] font-medium text-[var(--text-muted)] mb-1">
-                    Serial / Tracking Code (IMEI)
-                  </label>
+                <div className="col-span-1">
                   <Input
                     mono
                     value={row.serialNumber}
@@ -950,15 +883,12 @@ export function QuickEntryWorkspace({
                         setActiveAutocompleteRowId((curr) => (curr === row.id ? null : curr));
                       }, 160);
                     }}
-                    placeholder="863221046095509"
+                    placeholder="IMEI / Serial"
                     className="h-9"
                   />
                 </div>
 
-                <div>
-                  <label className="md:hidden block text-[11px] font-medium text-[var(--text-muted)] mb-1">
-                    Device Name / Model
-                  </label>
+                <div className="col-span-1">
                   <Input
                     mono
                     value={row.deviceName}
@@ -974,7 +904,7 @@ export function QuickEntryWorkspace({
                         }
                       }
                     }}
-                    placeholder="T56044NAVS4R"
+                    placeholder="Device Name"
                     className="h-9"
                   />
                 </div>
@@ -1002,8 +932,8 @@ export function QuickEntryWorkspace({
         )}
 
         {/* Live Summary Strip & Primary Action */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[var(--border-hairline)] bg-[var(--bg-raised)] px-4 py-3 rounded-b-[10px]">
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[13px]">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 border-t border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 sm:px-4 py-3 rounded-b-[10px]">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-x-6 gap-y-1.5 text-[13px]">
             <div>
               <span className="text-[var(--text-muted)] mr-1.5">Vehicles</span>
               <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">

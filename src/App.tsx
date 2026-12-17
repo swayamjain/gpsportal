@@ -345,23 +345,26 @@ export function App() {
   const navItems: Array<{
     key: TabKey;
     label: string;
+    mobileLabel: string;
     icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
     count?: number;
   }> = [
-    { key: 'entry', label: 'Quick Entry', icon: FilePlus2 },
+    { key: 'entry', label: 'Quick Entry', mobileLabel: 'Entry', icon: FilePlus2 },
     {
       key: 'batches',
       label: 'Batches',
+      mobileLabel: 'Batches',
       icon: Layers,
       count: pendingTruckVehiclesCount > 0 ? pendingTruckVehiclesCount : undefined,
     },
     {
       key: 'log',
       label: 'Master Log',
+      mobileLabel: 'Log',
       icon: History,
       count: submissions.length > 0 ? submissions.length : undefined,
     },
-    { key: 'settings', label: 'Mills & Settings', icon: Settings },
+    { key: 'settings', label: 'Mills & Settings', mobileLabel: 'Settings', icon: Settings },
   ];
 
   // If Firebase cloud sync is enabled, require operator authentication
@@ -436,8 +439,8 @@ export function App() {
       <div className="no-print min-h-screen flex flex-col bg-[var(--bg-page)] text-[var(--text-primary)]">
         {/* Top Utility Bar */}
         <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-          <div className="mx-auto max-w-[1280px] px-4 sm:px-6">
-            <div className="flex h-14 items-center justify-between gap-3">
+          <div className="mx-auto max-w-[1280px] px-3 sm:px-6">
+            <div className="flex h-12 sm:h-14 items-center justify-between gap-2 sm:gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="h-7 w-7 rounded-[6px] bg-[var(--accent-ink)] text-[var(--accent-ink-fg)] flex items-center justify-center font-mono-tabular text-[12px] font-semibold shrink-0">
                   GP
@@ -529,10 +532,10 @@ export function App() {
               </div>
             </div>
 
-            {/* Mobile Horizontal Navigation */}
+            {/* Mobile 4-Tab Bar (fits cleanly without horizontal scroll) */}
             <nav
               aria-label="Mobile Navigation"
-              className="flex md:hidden items-center gap-1 pb-2 overflow-x-auto"
+              className="grid grid-cols-4 md:hidden gap-1 pb-2"
             >
               {navItems.map((item) => {
                 const Icon = item.icon;
@@ -543,17 +546,17 @@ export function App() {
                     type="button"
                     onClick={() => setActiveTab(item.key)}
                     className={cn(
-                      'inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[6px] text-[12px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors',
+                      'inline-flex items-center justify-center gap-1 h-8 px-1.5 rounded-[6px] text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors',
                       active
                         ? 'bg-[var(--bg-raised)] text-[var(--text-primary)] border border-[var(--border-strong)]'
                         : 'text-[var(--text-secondary)] border border-transparent'
                     )}
                   >
-                    <Icon className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    <span>{item.label}</span>
+                    <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                    <span className="truncate">{item.mobileLabel}</span>
                     {typeof item.count === 'number' && (
                       <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
-                        ({item.count})
+                        {item.count}
                       </span>
                     )}
                   </button>
@@ -564,7 +567,7 @@ export function App() {
         </header>
 
         {/* Main Workspace */}
-        <main className="mx-auto w-full max-w-[1280px] flex-1 px-4 sm:px-6 py-5">
+        <main className="mx-auto w-full max-w-[1280px] flex-1 px-3 sm:px-6 py-3 sm:py-5">
           {activeTab === 'entry' && (
             <QuickEntryWorkspace
               mills={mills}

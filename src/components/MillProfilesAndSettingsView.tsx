@@ -4,7 +4,6 @@ import {
   Pencil,
   Trash2,
   Upload,
-  RotateCcw,
   Check,
   Database,
   Building2,
@@ -16,11 +15,11 @@ import {
   FieldLabel,
   Input,
   Modal,
-  SegmentedOptionButton,
 } from '@/components/ui/primitives';
+import { LetterheadUploader } from '@/components/LetterheadUploader';
 import type { MillProfile, PortalSettings } from '@/types/dispatch';
 import { formatCurrencyINR } from '@/lib/utils';
-import { DEFAULT_SETTINGS, fileToDataUrl } from '@/services/storageService';
+import { DEFAULT_SETTINGS } from '@/services/storageService';
 import { KAWARDHA_DEVICE_COUNT } from '@/services/kawardhaLookup';
 
 interface MillProfilesAndSettingsViewProps {
@@ -58,20 +57,6 @@ export function MillProfilesAndSettingsView({
   React.useEffect(() => {
     setDraft(settings);
   }, [settings]);
-
-  const handleTruckLetterheadUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const dataUrl = await fileToDataUrl(file);
-    setDraft((prev) => ({
-      ...prev,
-      truckOwnerLetterheadUrl: dataUrl,
-      truckOwnerFooterUrl: '',
-      truckOwnerLetterheadMode: 'full_page',
-      truckOwnerTopMarginMm: 74,
-      truckOwnerLetterheadHasSignature: true,
-    }));
-  };
 
   const handleSaveRatesAndLetterhead = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -252,112 +237,39 @@ export function MillProfilesAndSettingsView({
           </div>
         </div>
 
-        {/* Fixed Truck Owner Letterhead */}
-        <div className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] p-3.5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="text-[13px] font-medium text-[var(--text-primary)]">
-                Fixed Truck Owner Letterhead (With Signature)
-              </div>
-              <div className="text-[12px] text-[var(--text-muted)]">
-                Used for all consolidated 2:00 PM and 6:00 PM batch sheets
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-page)] cursor-pointer">
-                <Upload className="w-3.5 h-3.5" strokeWidth={1.75} />
-                Upload Clean Letterhead
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="sr-only"
-                  onChange={handleTruckLetterheadUpload}
-                />
-              </label>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() =>
-                  setDraft((p) => ({
-                    ...p,
-                    truckOwnerLetterheadUrl: DEFAULT_SETTINGS.truckOwnerLetterheadUrl,
-                    truckOwnerFooterUrl: DEFAULT_SETTINGS.truckOwnerFooterUrl,
-                    truckOwnerLetterheadMode: DEFAULT_SETTINGS.truckOwnerLetterheadMode,
-                    truckOwnerTopMarginMm: DEFAULT_SETTINGS.truckOwnerTopMarginMm,
-                    truckOwnerLetterheadHasSignature: DEFAULT_SETTINGS.truckOwnerLetterheadHasSignature,
-                  }))
-                }
-              >
-                <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
-                Reset Default
-              </Button>
-            </div>
-          </div>
-
-          <div className="rounded-[6px] border border-[var(--border-hairline)] bg-white p-2 flex justify-center max-h-40 overflow-hidden">
-            <img
-              src={draft.truckOwnerLetterheadUrl}
-              alt="Fixed Truck Owner letterhead preview"
-              className="max-h-36 w-auto object-contain"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <div
-                role="radiogroup"
-                aria-label="Truck letterhead layout mode"
-                className="inline-flex items-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] p-0.5"
-              >
-                <SegmentedOptionButton
-                  active={draft.truckOwnerLetterheadMode === 'header_banner'}
-                  onClick={() =>
-                    setDraft((p) => ({ ...p, truckOwnerLetterheadMode: 'header_banner' }))
-                  }
-                >
-                  Header Banner
-                </SegmentedOptionButton>
-                <SegmentedOptionButton
-                  active={draft.truckOwnerLetterheadMode === 'full_page'}
-                  onClick={() =>
-                    setDraft((p) => ({ ...p, truckOwnerLetterheadMode: 'full_page' }))
-                  }
-                >
-                  Full-Page A4
-                </SegmentedOptionButton>
-              </div>
-              <span className="text-[12px] text-[var(--text-muted)]">
-                Seal &amp; sign on bottom of letterhead preserved automatically
-              </span>
-            </div>
-
-            {draft.truckOwnerLetterheadMode === 'full_page' && (
-              <div className="flex items-center gap-2">
-                <label
-                  htmlFor="truck-top-margin"
-                  className="text-[12px] text-[var(--text-secondary)]"
-                >
-                  Top safe zone (mm)
-                </label>
-                <Input
-                  id="truck-top-margin"
-                  type="number"
-                  mono
-                  min={20}
-                  max={130}
-                  value={draft.truckOwnerTopMarginMm}
-                  onChange={(e) =>
-                    setDraft((p) => ({
-                      ...p,
-                      truckOwnerTopMarginMm: Number(e.target.value) || 64,
-                    }))
-                  }
-                  className="w-20 h-8 text-[13px]"
-                />
-              </div>
-            )}
-          </div>
-        </div>
+        {/* Fixed Truck Owner Letterhead (Drag & Drop + Camera) */}
+        <LetterheadUploader
+          title="Fixed Truck Owner Letterhead (With Seal & Sign)"
+          subtitle="Used for 2:00 PM and 6:00 PM batch sheets"
+          imageUrl={draft.truckOwnerLetterheadUrl}
+          isDefault={draft.truckOwnerLetterheadUrl === DEFAULT_SETTINGS.truckOwnerLetterheadUrl}
+          mode={draft.truckOwnerLetterheadMode}
+          topMarginMm={draft.truckOwnerTopMarginMm}
+          topMarginInputId="truck-top-margin"
+          onTopMarginChange={(mm) =>
+            setDraft((p) => ({ ...p, truckOwnerTopMarginMm: mm }))
+          }
+          onImageSelected={(dataUrl) =>
+            setDraft((p) => ({
+              ...p,
+              truckOwnerLetterheadUrl: dataUrl,
+              truckOwnerFooterUrl: '',
+              truckOwnerLetterheadMode: 'full_page',
+              truckOwnerTopMarginMm: 74,
+              truckOwnerLetterheadHasSignature: true,
+            }))
+          }
+          onResetDefault={() =>
+            setDraft((p) => ({
+              ...p,
+              truckOwnerLetterheadUrl: DEFAULT_SETTINGS.truckOwnerLetterheadUrl,
+              truckOwnerFooterUrl: DEFAULT_SETTINGS.truckOwnerFooterUrl,
+              truckOwnerLetterheadMode: DEFAULT_SETTINGS.truckOwnerLetterheadMode,
+              truckOwnerTopMarginMm: DEFAULT_SETTINGS.truckOwnerTopMarginMm,
+              truckOwnerLetterheadHasSignature: DEFAULT_SETTINGS.truckOwnerLetterheadHasSignature,
+            }))
+          }
+        />
 
         {/* DMO Letter Boilerplate */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
