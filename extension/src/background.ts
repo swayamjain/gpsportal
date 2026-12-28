@@ -9,6 +9,7 @@ import {
   type FirebaseConfig,
 } from './firebaseRest';
 import {
+  ensureInTouchDnrRule,
   getInTouchCredentials,
   lookupVehicleHeadless,
   resolveRawInTouchCredentials,
@@ -80,8 +81,12 @@ async function syncInTouchCredsWithFirestore(): Promise<void> {
   }
 }
 
+// Ensure DNR Origin header rule is registered immediately when service worker boots or installs
+void ensureInTouchDnrRule();
+
 // Auto-inject content scripts into already-open Trackolet, InTouch & Portal tabs on install/reload
 chrome.runtime.onInstalled.addListener(() => {
+  void ensureInTouchDnrRule();
   void (async () => {
     try {
       const [trackoletTabs, intouchTabs, portalTabs] = await Promise.all([

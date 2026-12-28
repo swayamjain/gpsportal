@@ -21,7 +21,32 @@ declare namespace chrome {
       files?: string[];
     }): Promise<unknown[]>;
   }
+  namespace declarativeNetRequest {
+    interface ModifyHeaderInfo {
+      header: string;
+      operation: 'append' | 'set' | 'remove';
+      value?: string;
+    }
+    interface Rule {
+      id: number;
+      priority?: number;
+      action: {
+        type: string;
+        requestHeaders?: ModifyHeaderInfo[];
+      };
+      condition: {
+        urlFilter?: string;
+        initiatorDomains?: string[];
+        resourceTypes?: string[];
+      };
+    }
+    function updateDynamicRules(options: {
+      removeRuleIds?: number[];
+      addRules?: Rule[];
+    }): Promise<void>;
+  }
   namespace runtime {
+    const id: string;
     const lastError: { message?: string } | undefined;
     function sendMessage<T = unknown>(
       message: unknown,

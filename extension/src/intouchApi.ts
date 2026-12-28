@@ -24,6 +24,49 @@ const STORAGE_INTOUCH_ENTITIES = 'gps_ext_intouch_entities_v1';
 const ENTITY_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const ENTITY_MISS_REFRESH_COOLDOWN_MS = 3 * 60 * 1000; // 3 minutes
 const SYNC_REFRESH_MS = 10 * 60 * 1000; // 10 minutes
+const INTOUCH_DNR_RULE_ID = 9101;
+
+let dnrRulePromise: Promise<void> | null = null;
+
+/**
+ * Strips the extension's `Origin: chrome-extension://...` header on requests sent by
+ * this background worker to `intouch.mapmyindia.com/apis/`, preventing Spring's
+ * CORS Origin Filter from returning HTTP 403.
+ */
+export function ensureInTouchDnrRule(): Promise<void> {
+  if (
+    typeof chrome === 'undefined' ||
+    !chrome.declarativeNetRequest?.updateDynamicRules ||
+    !chrome.runtime?.id
+  ) {
+    return Promise.resolve();
+  }
+  if (!dnrRulePromise) {
+    dnrRulePromise = chrome.declarativeNetRequest
+      .updateDynamicRules({
+        removeRuleIds: [INTOUCH_DNR_RULE_ID],
+        addRules: [
+          {
+            id: INTOUCH_DNR_RULE_ID,
+            priority: 1,
+            action: {
+              type: 'modifyHeaders',
+              requestHeaders: [{ header: 'Origin', operation: 'remove' }],
+            },
+            condition: {
+              urlFilter: '||intouch.mapmyindia.com/apis/',
+              initiatorDomains: [chrome.runtime.id],
+              resourceTypes: ['xmlhttprequest', 'other'],
+            },
+          },
+        ],
+      })
+      .catch(() => {
+        dnrRulePromise = null;
+      });
+  }
+  return dnrRulePromise;
+}
 
 export interface InTouchCredentials {
   username: string;
@@ -288,6 +331,7 @@ export async function clearStoredInTouchSession(): Promise<void> {
 // --- InTouch API Calls ---
 
 async function syncServerTime(): Promise<{ baseSyncTime: number; baseLocalTime: number }> {
+  await ensureInTouchDnrRule();
   const res = await fetch(`${INTOUCH_BASE}web/sync`, {
     method: 'GET',
     credentials: 'include',
@@ -330,6 +374,7 @@ async function buildApiHeaders(session: InTouchSession): Promise<Record<string, 
 }
 
 async function loginWithCredentials(creds: InTouchCredentials): Promise<InTouchSession> {
+  await ensureInTouchDnrRule();
   const sync = await syncServerTime();
   const fd = new FormData();
   fd.append('username', creds.username);
@@ -429,6 +474,7 @@ async function ensureSession(forceRelogin = false): Promise<InTouchSession> {
 }
 
 async function fetchInTouchJson<T>(pathAndQuery: string): Promise<T> {
+  await ensureInTouchDnrRule();
   let session = await ensureSession(false);
   let res = await fetch(`${INTOUCH_BASE}${pathAndQuery}`, {
     method: 'GET',
