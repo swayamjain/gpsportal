@@ -72,29 +72,91 @@ export function getCardInputs(card: HTMLElement): {
 }
 
 /**
+ * Reads the vehicle's IMEI even after Trackolet converts the `Device (IMEI)` input
+ * into a selected-device chip (`<div><span>863221046194146</span><button>✕</button></div>`).
+ */
+export function getCardSelectedImei(card: HTMLElement): string {
+  const { imeiInput } = getCardInputs(card);
+  const inputVal = normalizeText(imeiInput?.value);
+  if (inputVal) return inputVal;
+
+  const inlineBar = card.querySelector('.gps-portal-inline-bar');
+  const collectTextExcludingBar = (root: Element): string => {
+    let out = '';
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node: Node | null = walker.nextNode();
+    while (node) {
+      if (!inlineBar || !inlineBar.contains(node)) {
+        out += ` ${node.textContent ?? ''}`;
+      }
+      node = walker.nextNode();
+    }
+    return out;
+  };
+
+  // 1. Inspect the "Device (IMEI)" field container first
+  const labels = Array.from(card.querySelectorAll('label, span, div, p'));
+  const imeiLabel = labels.find((el) => {
+    const txt = normalizeText(el.textContent).toLowerCase();
+    return txt.startsWith('device (imei)') && txt.length < 28;
+  });
+  if (imeiLabel) {
+    let box: HTMLElement | null = imeiLabel.parentElement;
+    for (let depth = 0; depth < 3 && box && card.contains(box); depth++) {
+      const text = collectTextExcludingBar(box);
+      const digitMatch = text.match(/\b(\d{14,17})\b/);
+      if (digitMatch) return digitMatch[1];
+      box = box.parentElement;
+    }
+  }
+
+  // 2. Fallback anywhere inside the card (excluding our injected inline bar)
+  const cardText = collectTextExcludingBar(card);
+  const imeiMatch = cardText.match(/\b(\d{15})\b/);
+  return imeiMatch ? imeiMatch[1] : '';
+}
+
+/**
  * Fills Trackolet's `Device (IMEI)` Taiga UI input for a given `<app-request-line-editor>` card.
- * If Trackolet's dropdown opens with a matching item for that IMEI, selects it cleanly.
+ * If Trackolet currently holds a selected-device chip (`✕`), clears it first before typing.
  */
 export function fillCardImei(card: HTMLElement, imei: string): boolean {
+  if (!imei) return false;
+  const applyValue = (input: HTMLInputElement) => {
+    setAngularInputValue(input, imei);
+    setTimeout(() => {
+      const dropdownBtns = Array.from(
+        card.querySelectorAll<HTMLButtonElement>('div.absolute button')
+      );
+      const matchBtn = dropdownBtns.find((b) =>
+        normalizeText(b.textContent).toUpperCase().startsWith(imei.toUpperCase())
+      );
+      if (matchBtn) {
+        matchBtn.click();
+      }
+    }, 220);
+  };
+
   const { imeiInput } = getCardInputs(card);
-  if (!imeiInput || !imei) return false;
+  if (imeiInput) {
+    applyValue(imeiInput);
+    return true;
+  }
 
-  setAngularInputValue(imeiInput, imei);
+  const clearBtn = Array.from(card.querySelectorAll<HTMLButtonElement>('button')).find((b) => {
+    const t = normalizeText(b.textContent);
+    return t === '✕' || t === '×' || t.toLowerCase() === 'x';
+  });
+  if (clearBtn) {
+    clearBtn.click();
+    setTimeout(() => {
+      const refreshed = getCardInputs(card).imeiInput;
+      if (refreshed) applyValue(refreshed);
+    }, 60);
+    return true;
+  }
 
-  // If Trackolet opens its stock dropdown with a button starting with the IMEI, click it
-  setTimeout(() => {
-    const dropdownBtns = Array.from(
-      card.querySelectorAll<HTMLButtonElement>('div.absolute button')
-    );
-    const matchBtn = dropdownBtns.find((b) =>
-      normalizeText(b.textContent).toUpperCase().startsWith(imei.toUpperCase())
-    );
-    if (matchBtn) {
-      matchBtn.click();
-    }
-  }, 220);
-
-  return true;
+  return false;
 }
 
 export function extractTrackoletForm(): ExtractedTrackoletForm {
@@ -157,8 +219,8 @@ export function extractTrackoletForm(): ExtractedTrackoletForm {
   const vehicles: ExtractedTrackoletVehicle[] = [];
 
   cards.forEach((card, idx) => {
-    const { imeiInput, vehicleInput, requestTypeSelect } = getCardInputs(card);
-    const imei = normalizeText(imeiInput?.value);
+    const { vehicleInput, requestTypeSelect } = getCardInputs(card);
+    const imei = getCardSelectedImei(card);
     const vehicleNumber = normalizeVehicle(vehicleInput?.value ?? '');
     const requestType = requestTypeSelect
       ? normalizeText(requestTypeSelect.selectedOptions[0]?.textContent || requestTypeSelect.value)
