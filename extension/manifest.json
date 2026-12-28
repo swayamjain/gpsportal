@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "name": "Markfed GPS · Trackolet Companion",
+  "version": "1.4.0",
+  "description": "Auto-fills Trackolet IMEI from your Kawardha DB, checks live InTouch GPRS Time (±30 min) headlessly, attaches DMO letterhead PNG, and syncs via your GPS Portal login.",
+  "permissions": ["storage", "tabs", "scripting"],
+  "host_permissions": [
+    "https://cgvts.trackolet.in/*",
+    "https://navitraceapi.trackolet.in/*",
+    "https://intouch.mapmyindia.com/*",
+    "https://swayamjain.github.io/*",
+    "https://identitytoolkit.googleapis.com/*",
+    "https://securetoken.googleapis.com/*",
+    "https://firestore.googleapis.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Markfed GPS · Trackolet Companion",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://cgvts.trackolet.in/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://intouch.mapmyindia.com/*"],
+      "js": ["intouchBridge.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://swayamjain.github.io/gpsportal/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": ["portalBridge.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

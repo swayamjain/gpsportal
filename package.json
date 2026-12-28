@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:ext": "node scripts/build-extension.mjs",
+    "build:ext:public": "node scripts/build-extension.mjs --public",
     "preview": "vite preview"
   },
   "dependencies": {

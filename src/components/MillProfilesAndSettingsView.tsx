@@ -8,6 +8,7 @@ import {
   Database,
   Building2,
   Download,
+  Puzzle,
 } from 'lucide-react';
 import {
   Badge,
@@ -20,6 +21,7 @@ import { LetterheadUploader } from '@/components/LetterheadUploader';
 import type { MillProfile, PortalSettings } from '@/types/dispatch';
 import { formatCurrencyINR } from '@/lib/utils';
 import { DEFAULT_SETTINGS } from '@/services/storageService';
+import type { IntouchCloudCredentials } from '@/services/firebaseStore';
 import {
   KAWARDHA_BASE_DEVICE_COUNT as KAWARDHA_DEVICE_COUNT,
 } from '@/services/kawardhaLookup';
@@ -27,6 +29,9 @@ import {
 interface MillProfilesAndSettingsViewProps {
   mills: MillProfile[];
   settings: PortalSettings;
+  intouchCreds?: IntouchCloudCredentials | null;
+  onSaveIntouchCreds?: (username: string, password: string) => Promise<void>;
+  extensionDownloadUrl: string;
   onAddMill: () => void;
   onEditMill: (mill: MillProfile) => void;
   onDeleteMill: (id: string) => Promise<void>;
@@ -42,6 +47,9 @@ interface MillProfilesAndSettingsViewProps {
 export function MillProfilesAndSettingsView({
   mills,
   settings,
+  intouchCreds,
+  onSaveIntouchCreds,
+  extensionDownloadUrl,
   onAddMill,
   onEditMill,
   onDeleteMill,
@@ -57,16 +65,32 @@ export function MillProfilesAndSettingsView({
   const [savedNotice, setSavedNotice] = React.useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = React.useState(false);
   const [backupNotice, setBackupNotice] = React.useState<string | null>(null);
+  const [itUser, setItUser] = React.useState(intouchCreds?.username ?? '');
+  const [itPass, setItPass] = React.useState(intouchCreds?.password ?? '');
+  const [itSavedNotice, setItSavedNotice] = React.useState(false);
 
   React.useEffect(() => {
     setDraft(settings);
   }, [settings]);
+
+  React.useEffect(() => {
+    setItUser(intouchCreds?.username ?? '');
+    setItPass(intouchCreds?.password ?? '');
+  }, [intouchCreds]);
 
   const handleSaveRatesAndLetterhead = async (e: React.FormEvent) => {
     e.preventDefault();
     await onSaveSettings(draft);
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2200);
+  };
+
+  const handleSaveIntouch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveIntouchCreds || !itUser.trim() || !itPass) return;
+    await onSaveIntouchCreds(itUser.trim(), itPass);
+    setItSavedNotice(true);
+    setTimeout(() => setItSavedNotice(false), 2500);
   };
 
   return (
@@ -323,6 +347,74 @@ export function MillProfilesAndSettingsView({
           </Button>
         </div>
       </form>
+
+      {/* Browser Extension Download & Headless InTouch Auto-Sync */}
+      <section className="rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border-hairline)]">
+          <div className="flex items-start gap-2.5">
+            <Puzzle className="w-4 h-4 mt-0.5 text-[var(--text-muted)]" strokeWidth={1.75} />
+            <div>
+              <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
+                Browser Extension & InTouch Auto-Login
+              </h2>
+              <p className="text-[12px] text-[var(--text-muted)]">
+                Clean public ZIP (no embedded passwords). Logging into this portal auto-fills your InTouch credentials into the extension.
+              </p>
+            </div>
+          </div>
+          <a
+            href={extensionDownloadUrl}
+            download="Markfed-GPS-Extension.zip"
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[6px] bg-[var(--accent-ink)] text-[var(--accent-ink-fg)] text-[13px] font-medium hover:opacity-90 transition-opacity"
+          >
+            <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
+            Download Extension (.zip)
+          </a>
+        </div>
+
+        <ol className="text-[12px] text-[var(--text-secondary)] space-y-1 list-decimal list-inside">
+          <li>Extract <span className="font-mono-tabular">Markfed-GPS-Extension.zip</span> to a permanent folder (e.g. <span className="font-mono-tabular">C:\gps-extension</span>).</li>
+          <li>Open <span className="font-mono-tabular">edge://extensions</span> or <span className="font-mono-tabular">chrome://extensions</span>, turn <strong>Developer mode</strong> ON, click <strong>Load unpacked</strong>, and select that folder.</li>
+          <li>Keep this GPS Portal tab logged in (or sign in from the extension icon) — InTouch credentials below sync automatically.</li>
+        </ol>
+
+        {onSaveIntouchCreds && (
+          <form onSubmit={handleSaveIntouch} className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end pt-2 border-t border-[var(--border-hairline)]">
+            <div>
+              <FieldLabel htmlFor="intouch-cloud-user">InTouch Email / Username</FieldLabel>
+              <Input
+                id="intouch-cloud-user"
+                value={itUser}
+                onChange={(e) => setItUser(e.target.value)}
+                placeholder="intouch@example.com"
+                required
+              />
+            </div>
+            <div>
+              <FieldLabel htmlFor="intouch-cloud-pass">InTouch Password</FieldLabel>
+              <Input
+                id="intouch-cloud-pass"
+                type="password"
+                value={itPass}
+                onChange={(e) => setItPass(e.target.value)}
+                placeholder="Saved securely in Firebase"
+                required
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <Button type="submit" variant="secondary">
+                Save InTouch Login
+              </Button>
+              {itSavedNotice && (
+                <Badge variant="active">
+                  <Check className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  Synced
+                </Badge>
+              )}
+            </div>
+          </form>
+        )}
+      </section>
 
       {/* Kawardha Device Data + Backup & Storage Info */}
       <section className="rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3.5 space-y-3">

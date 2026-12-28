@@ -1,5 +1,7 @@
 node_modules
 dist
+extension-dist
+public/Markfed-GPS-Extension.zip
 .env
 .env.local
 .env.*.local

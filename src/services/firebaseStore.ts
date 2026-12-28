@@ -86,6 +86,41 @@ export async function signOutFirebaseCounter(): Promise<void> {
   await signOut(auth);
 }
 
+export interface IntouchCloudCredentials {
+  username: string;
+  password: string;
+  updatedAt?: string;
+}
+
+export async function getIntouchCredentialsFromFirestore(): Promise<IntouchCloudCredentials | null> {
+  const { db } = await getFirebaseContext();
+  const { doc, getDoc } = await import('firebase/firestore');
+  const snap = await getDoc(doc(db, 'workspaces', WORKSPACE_ID, 'meta', 'intouch'));
+  if (!snap.exists()) return null;
+  const data = snap.data() as Partial<IntouchCloudCredentials>;
+  if (!data?.username || !data?.password) return null;
+  return {
+    username: data.username,
+    password: data.password,
+    updatedAt: data.updatedAt,
+  };
+}
+
+export async function saveIntouchCredentialsToFirestore(
+  username: string,
+  password: string
+): Promise<IntouchCloudCredentials> {
+  const { db } = await getFirebaseContext();
+  const { doc, setDoc } = await import('firebase/firestore');
+  const clean: IntouchCloudCredentials = {
+    username: username.trim(),
+    password,
+    updatedAt: new Date().toISOString(),
+  };
+  await setDoc(doc(db, 'workspaces', WORKSPACE_ID, 'meta', 'intouch'), clean);
+  return clean;
+}
+
 /**
  * Free Firebase Spark Plan adapter (Firestore + Auth).
  * Compressed letterhead images (< 250 KB) live directly inside Firestore docs,

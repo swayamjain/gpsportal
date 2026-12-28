@@ -10,8 +10,11 @@ import {
   LogOut,
   Lock,
   X,
+  Download,
+  Puzzle,
+  Check,
 } from 'lucide-react';
-import { Button, FieldLabel, Input } from '@/components/ui/primitives';
+import { Button, FieldLabel, Input, Modal } from '@/components/ui/primitives';
 import { QuickEntryWorkspace } from '@/components/QuickEntryWorkspace';
 import { MillProfileModal } from '@/components/MillProfileModal';
 import { PrintPreviewModal } from '@/components/PrintPreviewModal';
@@ -39,9 +42,12 @@ import {
 import {
   createFirestoreDispatchStore,
   getFirebaseAuthState,
+  getIntouchCredentialsFromFirestore,
   isFirebaseConfigured,
+  saveIntouchCredentialsToFirestore,
   signInFirebaseCounter,
   signOutFirebaseCounter,
+  type IntouchCloudCredentials,
 } from '@/services/firebaseStore';
 import {
   loadKawardhaBaseDevices,
@@ -102,7 +108,10 @@ export function App() {
   const [baseKawardhaDevices, setBaseKawardhaDevices] = React.useState<KawardhaDeviceRecord[]>([]);
   const [customDevices, setCustomDevices] = React.useState<KawardhaDeviceRecord[]>([]);
   const [settings, setSettings] = React.useState<PortalSettings>(DEFAULT_SETTINGS);
+  const [intouchCreds, setIntouchCreds] = React.useState<IntouchCloudCredentials | null>(null);
+  const [extensionModalOpen, setExtensionModalOpen] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false);
+  const extensionDownloadUrl = `${import.meta.env.BASE_URL}Markfed-GPS-Extension.zip`;
 
   const mergedKawardhaDevices = React.useMemo(
     () => mergeKawardhaDevices(baseKawardhaDevices, customDevices),
@@ -142,18 +151,31 @@ export function App() {
 
   const refreshAll = React.useCallback(async () => {
     if (firebaseEnabled && !authUserEmail) return;
-    const [loadedMills, loadedSubs, loadedSettings, loadedCustomDevs] = await Promise.all([
-      activeStore.listMillProfiles(),
-      activeStore.listSubmissions(),
-      activeStore.getSettings(),
-      activeStore.listCustomDevices(),
-    ]);
+    const [loadedMills, loadedSubs, loadedSettings, loadedCustomDevs, loadedIntouch] =
+      await Promise.all([
+        activeStore.listMillProfiles(),
+        activeStore.listSubmissions(),
+        activeStore.getSettings(),
+        activeStore.listCustomDevices(),
+        firebaseEnabled ? getIntouchCredentialsFromFirestore().catch(() => null) : Promise.resolve(null),
+      ]);
     setMills(loadedMills);
     setSubmissions(loadedSubs);
     setSettings(loadedSettings);
     setCustomDevices(loadedCustomDevs);
+    setIntouchCreds(loadedIntouch);
     setLoaded(true);
+    if (firebaseEnabled && authUserEmail) {
+      window.postMessage({ type: 'GPS_PORTAL_AUTH_CHANGED' }, window.location.origin);
+    }
   }, [activeStore, firebaseEnabled, authUserEmail]);
+
+  const handleSaveIntouchCreds = async (username: string, password: string) => {
+    if (!firebaseEnabled) return;
+    const saved = await saveIntouchCredentialsToFirestore(username, password);
+    setIntouchCreds(saved);
+    window.postMessage({ type: 'GPS_PORTAL_SYNC_INTOUCH' }, window.location.origin);
+  };
 
   React.useEffect(() => {
     if (authReady && (!firebaseEnabled || authUserEmail)) {
@@ -537,6 +559,16 @@ export function App() {
                   )
                 )}
 
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  title="Download Trackolet Companion Browser Extension"
+                  onClick={() => setExtensionModalOpen(true)}
+                >
+                  <Puzzle className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span className="hidden sm:inline">Extension</span>
+                </Button>
+
                 {firebaseEnabled && authUserEmail && (
                   <Button
                     size="sm"
@@ -649,6 +681,9 @@ export function App() {
               <MillProfilesAndSettingsView
                 mills={mills}
                 settings={settings}
+                intouchCreds={intouchCreds}
+                onSaveIntouchCreds={firebaseEnabled ? handleSaveIntouchCreds : undefined}
+                extensionDownloadUrl={extensionDownloadUrl}
                 onAddMill={() => {
                   setEditingMill(null);
                   setMillModalOpen(true);
@@ -682,6 +717,73 @@ export function App() {
         initialProfile={editingMill}
         onSave={handleSaveMillProfile}
       />
+
+      <Modal
+        open={extensionModalOpen}
+        onOpenChange={setExtensionModalOpen}
+        title="Trackolet Companion Extension"
+        description="Clean public package with zero hardcoded passwords. Signing into this portal syncs your InTouch login automatically."
+        maxWidthClass="max-w-lg"
+      >
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] p-3">
+            <div className="text-[12px] text-[var(--text-secondary)]">
+              <div className="font-medium text-[var(--text-primary)]">
+                Markfed-GPS-Extension.zip
+              </div>
+              <div>Works on Google Chrome &amp; Microsoft Edge (Windows/Mac)</div>
+            </div>
+            <a
+              href={extensionDownloadUrl}
+              download="Markfed-GPS-Extension.zip"
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[6px] bg-[var(--accent-ink)] text-[var(--accent-ink-fg)] text-[13px] font-medium hover:opacity-90"
+            >
+              <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
+              Download ZIP
+            </a>
+          </div>
+
+          <ol className="text-[12px] text-[var(--text-secondary)] space-y-1.5 list-decimal list-inside">
+            <li>
+              Extract the downloaded ZIP into a permanent folder (e.g.{' '}
+              <span className="font-mono-tabular">C:\gps-extension</span>).
+            </li>
+            <li>
+              Open <span className="font-mono-tabular">edge://extensions</span> or{' '}
+              <span className="font-mono-tabular">chrome://extensions</span>, turn{' '}
+              <strong>Developer mode</strong> ON, click <strong>Load unpacked</strong>, and select
+              that folder.
+            </li>
+            <li>
+              Because you are logged into this GPS Portal tab, the extension automatically picks up
+              your Firebase session and InTouch login without re-typing passwords.
+            </li>
+          </ol>
+
+          <div className="flex items-center justify-between pt-2 border-t border-[var(--border-hairline)] text-[12px]">
+            <span className="text-[var(--text-muted)]">
+              {intouchCreds?.username ? (
+                <span className="inline-flex items-center gap-1 text-[var(--status-active)] font-medium">
+                  <Check className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  InTouch auto-login ready ({intouchCreds.username})
+                </span>
+              ) : (
+                'Set your InTouch login in Settings to enable auto-fill on new PCs.'
+              )}
+            </span>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setExtensionModalOpen(false);
+                setActiveTab('settings');
+              }}
+            >
+              Configure in Settings
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       {activePrintJob && (
         <PrintPreviewModal
