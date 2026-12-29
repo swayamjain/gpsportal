@@ -7,7 +7,11 @@ import {
   evaluateGprsFreshnessFromMs,
   extractEntityVehicleKey,
   formatLocalShortTimestamp,
+  normalizeImei,
   normalizeVehicle,
+  parseInTouchGprsTime,
+  sortInTouchCandidates,
+  type InTouchDeviceCandidate,
   type InTouchLiveStatus,
 } from './intouchFreshness';
 
@@ -19,9 +23,10 @@ const SPA_CIPHER_KEY = '654$#@$^321@1ERF';
 
 const STORAGE_INTOUCH_CREDS = 'gps_ext_intouch_creds_v1';
 const STORAGE_INTOUCH_SESSION = 'gps_ext_intouch_session_v1';
-const STORAGE_INTOUCH_ENTITIES = 'gps_ext_intouch_entities_v1';
+const STORAGE_INTOUCH_ENTITIES_OLD = 'gps_ext_intouch_entities_v1';
+const STORAGE_INTOUCH_DIRECTORY = 'gps_ext_intouch_directory_v2';
 
-const ENTITY_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const ENTITY_CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 const ENTITY_MISS_REFRESH_COOLDOWN_MS = 3 * 60 * 1000; // 3 minutes
 const SYNC_REFRESH_MS = 10 * 60 * 1000; // 10 minutes
 const INTOUCH_DNR_RULE_ID = 9101;
@@ -85,7 +90,12 @@ interface InTouchSession {
 interface EntityDirectoryCache {
   updatedAt: number;
   count: number;
+  deviceCount: number;
   byNormKey: Record<string, number | number[]>;
+  /** entityId -> [trackingCode/IMEI, live deviceName/model] */
+  byEntityId: Record<string, [string, string]>;
+  /** normalized IMEI/serial -> entityId */
+  byImei: Record<string, number>;
 }
 
 interface InTouchEntityItem {
@@ -93,6 +103,14 @@ interface InTouchEntityItem {
   name?: string;
   registrationNumber?: string;
   active?: boolean;
+}
+
+interface InTouchDeviceRecord {
+  id?: number;
+  name?: string;
+  trackingCode?: string;
+  active?: boolean;
+  entityDeviceRelation?: Array<{ entityId?: number; isActive?: boolean | null }>;
 }
 
 interface InTouchLiveDevice {
@@ -498,7 +516,7 @@ async function fetchInTouchJson<T>(pathAndQuery: string): Promise<T> {
   return (await res.json()) as T;
 }
 
-// --- Entity Directory Caching ---
+// --- Local Entity + Manage Device Directory Cache (Never bulk-written to Firestore) ---
 
 let entityRefreshInFlight: Promise<EntityDirectoryCache> | null = null;
 
@@ -513,18 +531,20 @@ function addEntityKey(
     map[key] = id;
   } else if (typeof existing === 'number') {
     if (existing !== id) map[key] = [existing, id];
-  } else if (!existing.includes(id) && existing.length < 5) {
+  } else if (!existing.includes(id) && existing.length < 8) {
     existing.push(id);
   }
 }
 
 async function loadEntityDirectory(forceRefresh = false): Promise<EntityDirectoryCache> {
   if (!forceRefresh) {
-    const stored = await chrome.storage.local.get(STORAGE_INTOUCH_ENTITIES);
-    const cached = stored[STORAGE_INTOUCH_ENTITIES] as EntityDirectoryCache | undefined;
+    const stored = await chrome.storage.local.get(STORAGE_INTOUCH_DIRECTORY);
+    const cached = stored[STORAGE_INTOUCH_DIRECTORY] as EntityDirectoryCache | undefined;
     if (
       cached &&
       cached.byNormKey &&
+      cached.byEntityId &&
+      cached.byImei &&
       Date.now() - cached.updatedAt < ENTITY_CACHE_TTL_MS
     ) {
       return cached;
@@ -534,11 +554,15 @@ async function loadEntityDirectory(forceRefresh = false): Promise<EntityDirector
   if (entityRefreshInFlight) return entityRefreshInFlight;
 
   entityRefreshInFlight = (async () => {
-    const entities = await fetchInTouchJson<InTouchEntityItem[]>('api/entity');
-    const byNormKey: Record<string, number | number[]> = {};
+    const [entities, deviceResp] = await Promise.all([
+      fetchInTouchJson<InTouchEntityItem[]>('api/entity'),
+      fetchInTouchJson<{ data?: InTouchDeviceRecord[] }>('api/getDevice?pageConfigId=339').catch(
+        () => ({ data: [] as InTouchDeviceRecord[] })
+      ),
+    ]);
 
+    const byNormKey: Record<string, number | number[]> = {};
     if (Array.isArray(entities)) {
-      // Index active entities first so inactive legacy records never crowd out active ones
       for (const passActive of [true, false]) {
         for (const ent of entities) {
           const isActive = ent.active !== false;
@@ -557,12 +581,41 @@ async function loadEntityDirectory(forceRefresh = false): Promise<EntityDirector
       }
     }
 
+    const byEntityId: Record<string, [string, string]> = {};
+    const byImei: Record<string, number> = {};
+    const devices = Array.isArray(deviceResp?.data) ? deviceResp.data : [];
+
+    // Process active devices first so inactive legacy mappings do not overwrite active ones
+    for (const passActive of [true, false]) {
+      for (const dev of devices) {
+        const isActive = dev.active !== false;
+        if (isActive !== passActive) continue;
+        const imei = normalizeImei(dev.trackingCode);
+        const model = cleanText(dev.name);
+        const rels = Array.isArray(dev.entityDeviceRelation) ? dev.entityDeviceRelation : [];
+        for (const rel of rels) {
+          const eid = rel?.entityId;
+          if (typeof eid !== 'number' || !Number.isFinite(eid)) continue;
+          if (!byEntityId[String(eid)]) {
+            byEntityId[String(eid)] = [imei, model];
+          }
+          if (imei.length >= 10 && byImei[imei] === undefined) {
+            byImei[imei] = eid;
+          }
+        }
+      }
+    }
+
     const cache: EntityDirectoryCache = {
       updatedAt: Date.now(),
       count: Array.isArray(entities) ? entities.length : 0,
+      deviceCount: devices.length,
       byNormKey,
+      byEntityId,
+      byImei,
     };
-    await chrome.storage.local.set({ [STORAGE_INTOUCH_ENTITIES]: cache });
+    await chrome.storage.local.remove(STORAGE_INTOUCH_ENTITIES_OLD);
+    await chrome.storage.local.set({ [STORAGE_INTOUCH_DIRECTORY]: cache });
     return cache;
   })().finally(() => {
     entityRefreshInFlight = null;
@@ -571,15 +624,161 @@ async function loadEntityDirectory(forceRefresh = false): Promise<EntityDirector
   return entityRefreshInFlight;
 }
 
+export async function getInTouchDirectoryInfo(): Promise<{
+  entityCount: number;
+  deviceCount: number;
+  updatedAt: number;
+} | null> {
+  const stored = await chrome.storage.local.get(STORAGE_INTOUCH_DIRECTORY);
+  const cached = stored[STORAGE_INTOUCH_DIRECTORY] as EntityDirectoryCache | undefined;
+  if (!cached) return null;
+  return {
+    entityCount: cached.count,
+    deviceCount: cached.deviceCount,
+    updatedAt: cached.updatedAt,
+  };
+}
+
+export async function refreshInTouchDirectory(): Promise<{
+  entityCount: number;
+  deviceCount: number;
+  updatedAt: number;
+}> {
+  const cache = await loadEntityDirectory(true);
+  return {
+    entityCount: cache.count,
+    deviceCount: cache.deviceCount,
+    updatedAt: cache.updatedAt,
+  };
+}
+
 export async function warmInTouchCache(): Promise<void> {
   await loadEntityDirectory(false);
 }
 
-// --- Public Vehicle Live Lookup ---
+/**
+ * Enriches an open-tab InTouch ListView lookup with IMEI / model from the local Manage Device index.
+ */
+export async function enrichStatusWithDirectory(
+  status: InTouchLiveStatus
+): Promise<InTouchLiveStatus> {
+  const stored = await chrome.storage.local.get(STORAGE_INTOUCH_DIRECTORY);
+  const dir = stored[STORAGE_INTOUCH_DIRECTORY] as EntityDirectoryCache | undefined;
+  if (!dir?.byEntityId) return status;
 
-export async function lookupVehicleHeadless(rawVehicle: string): Promise<InTouchLiveStatus> {
+  const enrichCandidate = (c: InTouchDeviceCandidate): InTouchDeviceCandidate => {
+    const pair = c.entityId !== undefined ? dir.byEntityId[String(c.entityId)] : undefined;
+    if (!pair) return c;
+    return {
+      ...c,
+      trackingCode: c.trackingCode || pair[0] || '',
+      deviceName: pair[1] || c.deviceName || '',
+    };
+  };
+
+  const candidates = status.candidates?.map(enrichCandidate);
+  const primary = candidates?.[0];
+  return {
+    ...status,
+    trackingCode: primary?.trackingCode || status.trackingCode,
+    deviceName: primary?.deviceName || status.deviceName,
+    ...(candidates ? { candidates } : {}),
+  };
+}
+
+function buildCandidateFromLive(
+  dev: InTouchLiveDevice,
+  dir: EntityDirectoryCache,
+  fallbackVehicle: string
+): InTouchDeviceCandidate {
+  const eid = typeof dev.entityId === 'number' ? dev.entityId : undefined;
+  const pair = eid !== undefined ? dir.byEntityId[String(eid)] : undefined;
+  const trackingCode = pair?.[0] ?? '';
+  const deviceName = pair?.[1] || cleanText(dev.deviceName);
+  const epochSec = Number(dev.gprsTime ?? 0);
+  const gprsStr = cleanText(dev.gprsTimeStr);
+
+  let isLive = false;
+  let ageText = 'No GPRS time';
+  let displayTime = gprsStr || 'No GPRS time';
+  let gprsEpochMs = 0;
+
+  if (Number.isFinite(epochSec) && epochSec > 0) {
+    gprsEpochMs = epochSec * 1000;
+    const res = evaluateGprsFreshnessFromMs(gprsEpochMs);
+    isLive = res.isLive;
+    ageText = res.ageText;
+    displayTime = formatLocalShortTimestamp(gprsEpochMs);
+  } else if (gprsStr) {
+    const dt = parseInTouchGprsTime(gprsStr);
+    gprsEpochMs = dt ? dt.getTime() : 0;
+    const res = evaluateGprsFreshness(gprsStr);
+    isLive = res.isLive;
+    ageText = res.ageText;
+  }
+
+  return {
+    entityId: eid,
+    entityName: cleanText(dev.name || dev.registrationNumber || fallbackVehicle),
+    trackingCode,
+    deviceName,
+    gprsTime: displayTime,
+    ageText,
+    isLive,
+    gprsEpochMs,
+    source: 'intouch_api',
+  };
+}
+
+async function fetchCandidatesForEntityIds(
+  entityIds: number[],
+  dir: EntityDirectoryCache,
+  vehicleLabel: string
+): Promise<InTouchDeviceCandidate[]> {
+  if (entityIds.length === 0) return [];
+  const liveResp = await fetchInTouchJson<{
+    data?: { mydevices?: InTouchLiveDevice[] };
+  }>(`api/getLiveData?entityIds=${entityIds.join(',')}`);
+
+  const devices = liveResp?.data?.mydevices ?? [];
+  const seenIds = new Set<number>();
+  const candidates: InTouchDeviceCandidate[] = [];
+
+  for (const dev of devices) {
+    if (typeof dev.entityId === 'number') seenIds.add(dev.entityId);
+    candidates.push(buildCandidateFromLive(dev, dir, vehicleLabel));
+  }
+
+  // Keep any entityId that didn't return telemetry so the user still sees it listed as No GPRS time
+  for (const eid of entityIds) {
+    if (seenIds.has(eid)) continue;
+    const pair = dir.byEntityId[String(eid)];
+    candidates.push({
+      entityId: eid,
+      entityName: vehicleLabel,
+      trackingCode: pair?.[0] ?? '',
+      deviceName: pair?.[1] ?? '',
+      gprsTime: 'No GPRS time',
+      ageText: 'No telemetry',
+      isLive: false,
+      gprsEpochMs: 0,
+      source: 'intouch_api',
+    });
+  }
+
+  return sortInTouchCandidates(candidates);
+}
+
+// --- Public Vehicle & IMEI Live Lookups ---
+
+export async function lookupVehicleHeadless(
+  rawVehicle: string,
+  extraImei?: string
+): Promise<InTouchLiveStatus> {
   const normVehicle = normalizeVehicle(rawVehicle);
-  if (!normVehicle) {
+  const normImei = normalizeImei(extraImei);
+
+  if (!normVehicle && !normImei) {
     return {
       found: false,
       isListView: true,
@@ -590,19 +789,37 @@ export async function lookupVehicleHeadless(rawVehicle: string): Promise<InTouch
       ageText: '',
       isLive: false,
       message: 'Enter vehicle number',
+      candidates: [],
     };
   }
 
   let dir = await loadEntityDirectory(false);
-  let rawEntry = dir.byNormKey[normVehicle];
 
-  // If vehicle wasn't found and cache is >3 min old, refresh directory once for newly enrolled devices
-  if (rawEntry === undefined && Date.now() - dir.updatedAt > ENTITY_MISS_REFRESH_COOLDOWN_MS) {
+  const collectIds = (): number[] => {
+    const out: number[] = [];
+    const pushUnique = (id: number | undefined) => {
+      if (typeof id === 'number' && Number.isFinite(id) && !out.includes(id)) {
+        out.push(id);
+      }
+    };
+    if (normVehicle) {
+      const entry = dir.byNormKey[normVehicle];
+      if (Array.isArray(entry)) entry.forEach(pushUnique);
+      else pushUnique(entry);
+    }
+    if (normImei && normImei.length >= 10) {
+      pushUnique(dir.byImei[normImei]);
+    }
+    return out;
+  };
+
+  let entityIds = collectIds();
+  if (entityIds.length === 0 && Date.now() - dir.updatedAt > ENTITY_MISS_REFRESH_COOLDOWN_MS) {
     dir = await loadEntityDirectory(true);
-    rawEntry = dir.byNormKey[normVehicle];
+    entityIds = collectIds();
   }
 
-  if (rawEntry === undefined) {
+  if (entityIds.length === 0) {
     return {
       found: false,
       isListView: true,
@@ -612,64 +829,28 @@ export async function lookupVehicleHeadless(rawVehicle: string): Promise<InTouch
       gprsTime: '',
       ageText: '',
       isLive: false,
-      message: `${normVehicle} not found in InTouch`,
+      message: `${normVehicle || normImei} not found in InTouch`,
+      candidates: [],
     };
   }
 
-  const entityIds = Array.isArray(rawEntry) ? rawEntry : [rawEntry];
-  const liveResp = await fetchInTouchJson<{
-    data?: { mydevices?: InTouchLiveDevice[] };
-  }>(`api/getLiveData?entityIds=${entityIds.join(',')}`);
-
-  const devices = liveResp?.data?.mydevices ?? [];
-  if (devices.length === 0) {
-    return {
-      found: false,
-      isListView: true,
-      vehicleNumber: normVehicle,
-      entityName: '',
-      deviceName: '',
-      gprsTime: '',
-      ageText: '',
-      isLive: false,
-      message: `${normVehicle} has no live telemetry record`,
-    };
-  }
-
-  // Pick device with newest gprsTime if multiple IDs matched
-  const best = devices.reduce((prev, curr) => {
-    const prevSec = Number(prev.gprsTime ?? 0);
-    const currSec = Number(curr.gprsTime ?? 0);
-    return currSec > prevSec ? curr : prev;
-  }, devices[0]);
-
-  const epochSec = Number(best.gprsTime ?? 0);
-  const gprsStr = cleanText(best.gprsTimeStr);
-
-  let isLive = false;
-  let ageText = 'No GPRS time';
-  let displayTime = gprsStr || 'No GPRS time';
-
-  if (Number.isFinite(epochSec) && epochSec > 0) {
-    const ms = epochSec * 1000;
-    const res = evaluateGprsFreshnessFromMs(ms);
-    isLive = res.isLive;
-    ageText = res.ageText;
-    displayTime = formatLocalShortTimestamp(ms);
-  } else if (gprsStr) {
-    const res = evaluateGprsFreshness(gprsStr);
-    isLive = res.isLive;
-    ageText = res.ageText;
-  }
+  const candidates = await fetchCandidatesForEntityIds(entityIds, dir, normVehicle || normImei);
+  const best = candidates[0];
 
   return {
     found: true,
     isListView: true,
-    vehicleNumber: normVehicle,
-    entityName: cleanText(best.name || best.registrationNumber || normVehicle),
-    deviceName: cleanText(best.deviceName),
-    gprsTime: displayTime,
-    ageText,
-    isLive,
+    vehicleNumber: normVehicle || extractEntityVehicleKey(best.entityName),
+    entityName: best.entityName,
+    deviceName: best.deviceName,
+    trackingCode: best.trackingCode,
+    gprsTime: best.gprsTime,
+    ageText: best.ageText,
+    isLive: best.isLive,
+    candidates,
   };
+}
+
+export async function lookupImeiHeadless(rawImei: string): Promise<InTouchLiveStatus> {
+  return lookupVehicleHeadless('', rawImei);
 }

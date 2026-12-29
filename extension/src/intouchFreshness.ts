@@ -1,16 +1,30 @@
 // Shared InTouch GPRS Time parsing & ±30-minute freshness logic
 // Used by both the background headless API client and the optional open-tab DOM bridge.
 
+export interface InTouchDeviceCandidate {
+  entityId?: number;
+  entityName: string;
+  trackingCode: string;
+  deviceName: string;
+  gprsTime: string;
+  ageText: string;
+  isLive: boolean;
+  gprsEpochMs: number;
+  source: 'intouch_api' | 'intouch_tab' | 'db';
+}
+
 export interface InTouchLiveStatus {
   found: boolean;
   isListView: boolean;
   vehicleNumber: string;
   entityName: string;
   deviceName: string;
+  trackingCode?: string;
   gprsTime: string;
   ageText: string;
   isLive: boolean;
   message?: string;
+  candidates?: InTouchDeviceCandidate[];
 }
 
 export const THIRTY_MINUTES_MS = 30 * 60 * 1000;
@@ -21,6 +35,10 @@ export function cleanText(raw: string | null | undefined): string {
 
 export function normalizeVehicle(raw: string): string {
   return raw.toUpperCase().replace(/[\s-]+/g, '').trim();
+}
+
+export function normalizeImei(raw: string | null | undefined): string {
+  return (raw ?? '').trim().toUpperCase().replace(/\s+/g, '');
 }
 
 /**
@@ -43,7 +61,6 @@ export function parseInTouchGprsTime(raw: string): Date | null {
   const cleaned = cleanText(raw);
   if (!cleaned) return null;
 
-  // ISO-like YYYY-MM-DD HH:mm:ss
   const isoMatch = cleaned.match(
     /^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})[\sT]+(\d{1,2}):(\d{2})(?::(\d{2}))?/
   );
@@ -153,4 +170,16 @@ export function evaluateGprsFreshness(
 ): { isLive: boolean; ageText: string } {
   const dt = parseInTouchGprsTime(gprsRaw);
   return evaluateGprsFreshnessFromMs(dt ? dt.getTime() : null, nowMs);
+}
+
+/**
+ * Sorts GPS candidates with Live units first, then newest GPRS timestamp descending.
+ */
+export function sortInTouchCandidates(
+  list: InTouchDeviceCandidate[]
+): InTouchDeviceCandidate[] {
+  return [...list].sort((a, b) => {
+    if (a.isLive !== b.isLive) return a.isLive ? -1 : 1;
+    return b.gprsEpochMs - a.gprsEpochMs;
+  });
 }

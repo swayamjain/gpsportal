@@ -9,9 +9,13 @@ import {
   type FirebaseConfig,
 } from './firebaseRest';
 import {
+  enrichStatusWithDirectory,
   ensureInTouchDnrRule,
   getInTouchCredentials,
+  getInTouchDirectoryInfo,
+  lookupImeiHeadless,
   lookupVehicleHeadless,
+  refreshInTouchDirectory,
   resolveRawInTouchCredentials,
   saveAndVerifyInTouchCredentials,
   saveInTouchCredentialsLocally,
@@ -38,13 +42,16 @@ export interface ExtMessage {
     | 'LOAD_WORKSPACE_DATA'
     | 'SYNC_SUBMISSION'
     | 'CHECK_INTOUCH_STATUS'
+    | 'CHECK_INTOUCH_IMEI'
     | 'GET_INTOUCH_CONFIG'
-    | 'SAVE_INTOUCH_CONFIG';
+    | 'SAVE_INTOUCH_CONFIG'
+    | 'REFRESH_INTOUCH_INDEX';
   email?: string;
   password?: string;
   username?: string;
   session?: AuthSession;
   vehicleNumber?: string;
+  imei?: string;
   submission?: Record<string, unknown>;
   millProfile?: Record<string, unknown>;
   devices?: Array<Record<string, unknown>>;
@@ -214,7 +221,18 @@ async function handleMessage(msg: ExtMessage): Promise<unknown> {
 
     case 'GET_INTOUCH_CONFIG': {
       await syncInTouchCredsWithFirestore();
-      return getInTouchCredentials();
+      const [creds, directory] = await Promise.all([
+        getInTouchCredentials(),
+        getInTouchDirectoryInfo(),
+      ]);
+      return { ...creds, directory };
+    }
+
+    case 'REFRESH_INTOUCH_INDEX': {
+      if (!(await resolveRawInTouchCredentials())) {
+        await syncInTouchCredsWithFirestore();
+      }
+      return refreshInTouchDirectory();
     }
 
     case 'SAVE_INTOUCH_CONFIG': {
@@ -271,16 +289,22 @@ async function handleMessage(msg: ExtMessage): Promise<unknown> {
     }
 
     case 'CHECK_INTOUCH_STATUS': {
-      if (!msg.vehicleNumber) throw new Error('Vehicle number is required');
+      if (!msg.vehicleNumber && !msg.imei) {
+        throw new Error('Vehicle number or IMEI is required');
+      }
 
-      // 1. If user happens to have InTouch ListView open in a tab, read it immediately (~100ms)
-      const intouchTabs = await chrome.tabs.query({
-        url: ['https://intouch.mapmyindia.com/*'],
-      });
-      const targetTab = intouchTabs.find((t) => typeof t.id === 'number');
-      if (targetTab && typeof targetTab.id === 'number') {
-        const tabResult = await queryOpenInTouchTab(targetTab.id, msg.vehicleNumber);
-        if (tabResult) return tabResult;
+      if (msg.vehicleNumber) {
+        // 1. If user happens to have InTouch ListView open in a tab, read it immediately and enrich IMEI/model
+        const intouchTabs = await chrome.tabs.query({
+          url: ['https://intouch.mapmyindia.com/*'],
+        });
+        const targetTab = intouchTabs.find((t) => typeof t.id === 'number');
+        if (targetTab && typeof targetTab.id === 'number') {
+          const tabResult = await queryOpenInTouchTab(targetTab.id, msg.vehicleNumber);
+          if (tabResult && tabResult.found) {
+            return enrichStatusWithDirectory(tabResult);
+          }
+        }
       }
 
       // 2. Ensure InTouch creds are pulled from Firestore if not yet stored locally
@@ -288,8 +312,16 @@ async function handleMessage(msg: ExtMessage): Promise<unknown> {
         await syncInTouchCredsWithFirestore();
       }
 
-      // 3. Query InTouch API headlessly in the background (no tab needed)
-      return lookupVehicleHeadless(msg.vehicleNumber);
+      // 3. Query InTouch API headlessly in the background (returns all GPS candidates on this vehicle)
+      return lookupVehicleHeadless(msg.vehicleNumber ?? '', msg.imei);
+    }
+
+    case 'CHECK_INTOUCH_IMEI': {
+      if (!msg.imei) throw new Error('IMEI is required');
+      if (!(await resolveRawInTouchCredentials())) {
+        await syncInTouchCredsWithFirestore();
+      }
+      return lookupImeiHeadless(msg.imei);
     }
   }
 }

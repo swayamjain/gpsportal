@@ -24,10 +24,21 @@ const passInput = document.getElementById('password') as HTMLInputElement;
 const signOutBtn = document.getElementById('sign-out-btn') as HTMLButtonElement;
 
 const intouchStatus = document.getElementById('intouch-status') as HTMLDivElement;
+const intouchIndexInfo = document.getElementById('intouch-index-info') as HTMLDivElement;
+const intouchSyncBtn = document.getElementById('intouch-sync-btn') as HTMLButtonElement;
 const intouchToggleBtn = document.getElementById('intouch-toggle-btn') as HTMLButtonElement;
 const intouchForm = document.getElementById('intouch-form') as HTMLFormElement;
 const intouchUserInput = document.getElementById('intouch-user') as HTMLInputElement;
 const intouchPassInput = document.getElementById('intouch-pass') as HTMLInputElement;
+
+function formatDirectoryInfo(
+  dir: { entityCount: number; deviceCount: number; updatedAt: number } | null | undefined
+): string {
+  if (!dir) return 'Local index: not synced yet (auto-warms on Trackolet).';
+  const minsAgo = Math.max(0, Math.round((Date.now() - dir.updatedAt) / 60000));
+  const ageLabel = minsAgo < 1 ? 'just now' : minsAgo < 60 ? `${minsAgo}m ago` : `${Math.round(minsAgo / 60)}h ago`;
+  return `Local index: ${dir.entityCount.toLocaleString()} vehicles · ${dir.deviceCount.toLocaleString()} devices (${ageLabel})`;
+}
 
 async function refresh() {
   msgBox.style.display = 'none';
@@ -36,7 +47,12 @@ async function refresh() {
       sendMessage<{ signedIn: boolean; email: string | null }>({
         type: 'GET_AUTH_STATUS',
       }),
-      sendMessage<{ username: string; hasPassword: boolean; isCustom: boolean }>({
+      sendMessage<{
+        username: string;
+        hasPassword: boolean;
+        isCustom: boolean;
+        directory: { entityCount: number; deviceCount: number; updatedAt: number } | null;
+      }>({
         type: 'GET_INTOUCH_CONFIG',
       }),
     ]);
@@ -58,6 +74,7 @@ async function refresh() {
       intouchStatus.className = 'status err';
       intouchStatus.textContent = 'Not configured — click Change to sign in';
     }
+    intouchIndexInfo.textContent = formatDirectoryInfo(itCfg.directory);
   } catch (err) {
     msgBox.textContent = err instanceof Error ? err.message : 'Status check failed';
     msgBox.style.display = 'block';
@@ -83,6 +100,21 @@ loginForm.addEventListener('submit', async (e) => {
 signOutBtn.addEventListener('click', async () => {
   await sendMessage({ type: 'SIGN_OUT' });
   await refresh();
+});
+
+intouchSyncBtn.addEventListener('click', async () => {
+  intouchSyncBtn.disabled = true;
+  intouchIndexInfo.textContent = 'Syncing vehicles & devices from InTouch...';
+  try {
+    const info = await sendMessage<{ entityCount: number; deviceCount: number; updatedAt: number }>({
+      type: 'REFRESH_INTOUCH_INDEX',
+    });
+    intouchIndexInfo.textContent = formatDirectoryInfo(info);
+  } catch (err) {
+    intouchIndexInfo.textContent = err instanceof Error ? err.message : 'Index sync failed';
+  } finally {
+    intouchSyncBtn.disabled = false;
+  }
 });
 
 intouchToggleBtn.addEventListener('click', () => {

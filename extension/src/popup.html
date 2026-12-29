@@ -70,9 +70,13 @@
     <div class="card">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
         <h2>InTouch Headless GPRS Check</h2>
-        <button id="intouch-toggle-btn" type="button" style="height:26px;padding:0 8px;font-size:11px;">Change</button>
+        <div style="display:flex;gap:4px;">
+          <button id="intouch-sync-btn" type="button" style="height:26px;padding:0 8px;font-size:11px;">Sync Index</button>
+          <button id="intouch-toggle-btn" type="button" style="height:26px;padding:0 8px;font-size:11px;">Change</button>
+        </div>
       </div>
       <div id="intouch-status" class="status ok">Checking...</div>
+      <div id="intouch-index-info" style="font-size:11px;color:#525252;"></div>
       <form id="intouch-form" style="display:none;flex-direction:column;gap:8px;">
         <div>
           <label for="intouch-user">InTouch Email / Username</label>

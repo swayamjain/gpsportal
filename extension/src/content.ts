@@ -1,5 +1,5 @@
 import kawardhaBaseRaw from '../../src/data/kawardhaDevices.json';
-import type { InTouchLiveStatus } from './intouchBridge';
+import type { InTouchDeviceCandidate, InTouchLiveStatus } from './intouchFreshness';
 import { renderExtensionLetterheadPng } from './letterheadCanvas';
 import {
   attachPngToTrackolet,
@@ -393,41 +393,176 @@ function initCompanion() {
   let customUploadedImage = '';
   let drawerVehicles: DrawerVehicle[] = [];
 
-  // Cache InTouch lookups for 30s per normalized vehicle
+  // Cache InTouch lookups for 30s per normalized vehicle or IMEI key
   const inTouchCache = new Map<string, { ts: number; data: InTouchLiveStatus }>();
   const debounceTimers = new WeakMap<HTMLElement, number>();
+  const cardAutoImei = new WeakMap<HTMLElement, string>();
 
   const getMergedPool = () => mergeDevices(BASE_DEVICES, customDevices);
 
+  const findAllByVehicle = (normVeh: string): KawardhaRecord[] => {
+    if (!normVeh) return [];
+    return getMergedPool().filter((d) => normalizeVehicle(d.vehicleNumber) === normVeh);
+  };
+
   const findByVehicle = (normVeh: string): KawardhaRecord | undefined => {
-    if (!normVeh) return undefined;
-    return getMergedPool().find((d) => normalizeVehicle(d.vehicleNumber) === normVeh);
+    return findAllByVehicle(normVeh)[0];
+  };
+
+  const findCachedLiveByImei = (cleanImei: string): InTouchDeviceCandidate | undefined => {
+    if (!cleanImei) return undefined;
+    for (const entry of inTouchCache.values()) {
+      const hit = entry.data.candidates?.find(
+        (c) => c.trackingCode.trim().toUpperCase() === cleanImei
+      );
+      if (hit) return hit;
+    }
+    return undefined;
   };
 
   const lookupDeviceName = (imei: string, vehicleNo: string): string => {
     const cleanImei = imei.trim().toUpperCase();
     const cleanVeh = normalizeVehicle(vehicleNo);
+
+    // 1. Prefer live InTouch Manage Device model name matching the exact IMEI
+    const liveByImei = findCachedLiveByImei(cleanImei);
+    if (liveByImei?.deviceName) return liveByImei.deviceName;
+
+    // 2. Fallback to Kawardha/Firestore DB matching exact IMEI
     const pool = getMergedPool();
     const byImei = cleanImei
       ? pool.find((d) => d.trackingCode.trim().toUpperCase() === cleanImei)
       : undefined;
     if (byImei?.deviceName) return byImei.deviceName;
+
+    // 3. Fallback to live InTouch / DB by vehicle number
+    const cachedIt = cleanVeh ? inTouchCache.get(cleanVeh)?.data : undefined;
+    if (cachedIt?.deviceName) return cachedIt.deviceName;
     const byVeh = cleanVeh
       ? pool.find((d) => normalizeVehicle(d.vehicleNumber) === cleanVeh)
       : undefined;
-    if (byVeh?.deviceName) return byVeh.deviceName;
-    const cachedIt = cleanVeh ? inTouchCache.get(cleanVeh)?.data : undefined;
-    return cachedIt?.deviceName || '';
+    return byVeh?.deviceName || '';
   };
 
-  // --- Inline Helper Bar Inside Each Trackolet <app-request-line-editor> ---
+  interface MergedGpsRow {
+    entityId?: number;
+    entityName: string;
+    trackingCode: string;
+    deviceName: string;
+    dbDeviceName?: string;
+    gprsTime: string;
+    ageText: string;
+    isLive: boolean;
+    gprsEpochMs: number;
+    hasTelemetry: boolean;
+    modelUpdated: boolean;
+    fromDb: boolean;
+    fromInTouch: boolean;
+  }
+
+  /**
+   * Joins live InTouch candidates with local/Firestore DB rows using:
+   * 1) entityId -> 2) trackingCode (IMEI) -> keep unmatched rows from both sources.
+   */
+  const mergeVehicleGpsRows = (
+    dbRows: KawardhaRecord[],
+    inTouch: InTouchLiveStatus | null
+  ): MergedGpsRow[] => {
+    const matchedDbIds = new Set<number>();
+    const rows: MergedGpsRow[] = [];
+
+    const liveCandidates: InTouchDeviceCandidate[] =
+      inTouch?.candidates && inTouch.candidates.length > 0
+        ? inTouch.candidates
+        : inTouch?.found
+          ? [
+              {
+                entityName: inTouch.entityName,
+                trackingCode: inTouch.trackingCode || '',
+                deviceName: inTouch.deviceName,
+                gprsTime: inTouch.gprsTime,
+                ageText: inTouch.ageText,
+                isLive: inTouch.isLive,
+                gprsEpochMs: 0,
+                source: 'intouch_api',
+              },
+            ]
+          : [];
+
+    for (const c of liveCandidates) {
+      const cImei = (c.trackingCode || '').trim().toUpperCase();
+      let dbIdx = -1;
+      if (c.entityId !== undefined) {
+        dbIdx = dbRows.findIndex(
+          (d, idx) => !matchedDbIds.has(idx) && d.id && String(d.id) === String(c.entityId)
+        );
+      }
+      if (dbIdx < 0 && cImei) {
+        dbIdx = dbRows.findIndex(
+          (d, idx) =>
+            !matchedDbIds.has(idx) && d.trackingCode.trim().toUpperCase() === cImei
+        );
+      }
+      const dbHit = dbIdx >= 0 ? dbRows[dbIdx] : undefined;
+      if (dbIdx >= 0) matchedDbIds.add(dbIdx);
+
+      const resolvedImei = cImei || (dbHit?.trackingCode.trim().toUpperCase() ?? '');
+      const resolvedModel = c.deviceName || dbHit?.deviceName || '';
+      const dbModel = dbHit?.deviceName || '';
+      const modelUpdated = Boolean(
+        c.deviceName && dbModel && c.deviceName.toUpperCase() !== dbModel.toUpperCase()
+      );
+
+      rows.push({
+        entityId: c.entityId,
+        entityName: c.entityName || dbHit?.entityName || '',
+        trackingCode: resolvedImei,
+        deviceName: resolvedModel,
+        dbDeviceName: dbModel || undefined,
+        gprsTime: c.gprsTime || 'No GPRS time',
+        ageText: c.ageText || '',
+        isLive: c.isLive,
+        gprsEpochMs: c.gprsEpochMs || 0,
+        hasTelemetry: true,
+        modelUpdated,
+        fromDb: Boolean(dbHit),
+        fromInTouch: true,
+      });
+    }
+
+    dbRows.forEach((d, idx) => {
+      if (matchedDbIds.has(idx)) return;
+      rows.push({
+        entityName: d.entityName,
+        trackingCode: d.trackingCode.trim().toUpperCase(),
+        deviceName: d.deviceName,
+        dbDeviceName: d.deviceName,
+        gprsTime: '',
+        ageText: '',
+        isLive: false,
+        gprsEpochMs: 0,
+        hasTelemetry: false,
+        modelUpdated: false,
+        fromDb: true,
+        fromInTouch: false,
+      });
+    });
+
+    return rows.sort((a, b) => {
+      if (a.isLive !== b.isLive) return a.isLive ? -1 : 1;
+      if (a.hasTelemetry !== b.hasTelemetry) return a.hasTelemetry ? -1 : 1;
+      return b.gprsEpochMs - a.gprsEpochMs;
+    });
+  };
+
+  // --- Inline Multi-GPS Live Picker Inside Each Trackolet <app-request-line-editor> ---
   const ensureInlineBar = (card: HTMLElement): HTMLDivElement => {
     let bar = card.querySelector<HTMLDivElement>('.gps-portal-inline-bar');
     if (bar) return bar;
     bar = document.createElement('div');
     bar.className = 'gps-portal-inline-bar';
     bar.style.cssText =
-      'margin-top:8px;padding:7px 10px;border-radius:8px;border:1px solid #e2e8f0;background:#f8fafc;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;color:#334155;';
+      'margin-top:8px;padding:8px 10px;border-radius:8px;border:1px solid #e2e8f0;background:#f8fafc;display:flex;flex-direction:column;gap:6px;font-size:11.5px;color:#334155;';
     card.appendChild(bar);
     return bar;
   };
@@ -435,76 +570,67 @@ function initCompanion() {
   const renderInlineBar = (
     card: HTMLElement,
     vehNorm: string,
-    dbMatch: KawardhaRecord | undefined,
+    dbRows: KawardhaRecord[],
     imeiActionMsg: string,
     inTouch: InTouchLiveStatus | null,
-    checkingInTouch: boolean
+    checkingInTouch: boolean,
+    imeiOnly?: string
   ) => {
     const bar = ensureInlineBar(card);
-    if (!vehNorm || vehNorm.length < 4) {
+    const hasVeh = Boolean(vehNorm && vehNorm.length >= 4);
+    const hasImei = Boolean(imeiOnly && imeiOnly.length >= 14);
+    if (!hasVeh && !hasImei) {
       bar.style.display = 'none';
       return;
     }
+
     bar.style.display = 'flex';
     bar.innerHTML = '';
 
-    const leftSpan = document.createElement('div');
-    leftSpan.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;';
+    const mergedRows = mergeVehicleGpsRows(dbRows, inTouch);
+    const currentSelectedImei = getCardSelectedImei(card).trim().toUpperCase();
 
-    // DB badge
-    const dbBadge = document.createElement('span');
-    dbBadge.style.cssText = dbMatch
-      ? 'padding:2px 6px;border-radius:4px;background:#ffffff;border:1px solid #cbd5e1;font-family:monospace;color:#0f172a;'
-      : 'padding:2px 6px;border-radius:4px;background:#ffffff;border:1px solid #e2e8f0;color:#64748b;';
-    dbBadge.textContent = dbMatch
-      ? `${imeiActionMsg || 'DB'}: ${dbMatch.deviceName || dbMatch.trackingCode}`
-      : 'Not in Kawardha DB';
-    leftSpan.appendChild(dbBadge);
+    // Top summary row + Check InTouch button
+    const topRow = document.createElement('div');
+    topRow.style.cssText =
+      'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;';
 
-    // InTouch Live GPRS Time badge (±30 min of current time; ignores Status column)
-    const itBadge = document.createElement('span');
-    if (checkingInTouch) {
-      itBadge.style.cssText =
-        'padding:2px 7px;border-radius:4px;background:#f1f5f9;border:1px solid #cbd5e1;color:#475569;';
-      itBadge.textContent = 'GPRS: Checking...';
-    } else if (inTouch?.found) {
-      const ok = inTouch.isLive;
-      itBadge.style.cssText = ok
-        ? 'padding:2px 8px;border-radius:4px;background:#dcfce7;border:1px solid #4ade80;color:#15803d;font-weight:600;'
-        : 'padding:2px 8px;border-radius:4px;background:#fef2f2;border:1px solid #fca5a5;color:#dc2626;font-weight:600;';
-      const dotChar = ok ? '●' : '○';
-      const verdict = ok ? 'GPRS Live' : 'GPRS Stale';
-      const timePart = inTouch.gprsTime || 'No GPRS time';
-      const agePart = inTouch.ageText ? ` (${inTouch.ageText})` : '';
-      itBadge.textContent = `${dotChar} ${verdict}: ${timePart}${agePart}`;
-    } else if (inTouch) {
-      itBadge.style.cssText =
-        'padding:2px 7px;border-radius:4px;background:#f8fafc;border:1px solid #e2e8f0;color:#64748b;';
-      itBadge.textContent = inTouch.message || 'GPRS: Not found in InTouch';
+    const topLeft = document.createElement('div');
+    topLeft.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;';
+
+    const countChip = document.createElement('span');
+    countChip.style.cssText =
+      'padding:2px 6px;border-radius:4px;background:#ffffff;border:1px solid #cbd5e1;font-weight:600;color:#0f172a;';
+    if (mergedRows.length > 1) {
+      const liveCnt = mergedRows.filter((r) => r.isLive).length;
+      countChip.textContent = checkingInTouch
+        ? `${mergedRows.length} GPS units · checking live...`
+        : `${mergedRows.length} GPS units (${liveCnt} live)`;
+    } else if (mergedRows.length === 1) {
+      countChip.textContent = imeiActionMsg || (mergedRows[0].fromInTouch ? 'InTouch' : 'DB');
+    } else if (checkingInTouch) {
+      countChip.textContent = 'Checking InTouch...';
+    } else {
+      countChip.textContent = inTouch?.message || 'Not in local DB or InTouch';
     }
-    if (itBadge.textContent) {
-      leftSpan.appendChild(itBadge);
+    topLeft.appendChild(countChip);
+
+    if (checkingInTouch) {
+      const spinBadge = document.createElement('span');
+      spinBadge.style.cssText =
+        'padding:2px 7px;border-radius:4px;background:#f1f5f9;border:1px solid #cbd5e1;color:#475569;';
+      spinBadge.textContent = 'GPRS: Checking...';
+      topLeft.appendChild(spinBadge);
+    } else if (inTouch && !inTouch.found && mergedRows.length === 0) {
+      const errBadge = document.createElement('span');
+      errBadge.style.cssText =
+        'padding:2px 7px;border-radius:4px;background:#ffffff;border:1px solid #e2e8f0;color:#64748b;';
+      errBadge.textContent = inTouch.message || 'Not found in InTouch';
+      topLeft.appendChild(errBadge);
     }
 
     const actions = document.createElement('div');
     actions.style.cssText = 'display:flex;align-items:center;gap:6px;';
-
-    // Button to manually force-fill IMEI from DB if user had something else typed or selected
-    const currentSelectedImei = getCardSelectedImei(card);
-    if (dbMatch?.trackingCode && currentSelectedImei !== dbMatch.trackingCode) {
-      const fillBtn = document.createElement('button');
-      fillBtn.type = 'button';
-      fillBtn.textContent = `Use IMEI ${dbMatch.trackingCode}`;
-      fillBtn.style.cssText =
-        'height:24px;padding:0 8px;border-radius:5px;border:1px solid #cbd5e1;background:#ffffff;color:#0f172a;font-size:11px;font-weight:500;cursor:pointer;';
-      fillBtn.addEventListener('click', () => {
-        fillCardImei(card, dbMatch.trackingCode);
-        const { imeiInput } = getCardInputs(card);
-        if (imeiInput) imeiInput.dataset.gpsAutoImei = dbMatch.trackingCode;
-        renderInlineBar(card, vehNorm, dbMatch, 'IMEI filled', inTouch, false);
-      });
-      actions.appendChild(fillBtn);
-    }
 
     const checkBtn = document.createElement('button');
     checkBtn.type = 'button';
@@ -512,43 +638,184 @@ function initCompanion() {
     checkBtn.style.cssText =
       'height:24px;padding:0 8px;border-radius:5px;border:1px solid #cbd5e1;background:#ffffff;color:#334155;font-size:11px;font-weight:500;cursor:pointer;';
     checkBtn.addEventListener('click', () => {
-      inTouchCache.delete(vehNorm);
-      void runInTouchCheckForCard(card, vehNorm, dbMatch, imeiActionMsg);
+      if (vehNorm) inTouchCache.delete(vehNorm);
+      if (imeiOnly) inTouchCache.delete(`IMEI:${imeiOnly}`);
+      void runInTouchCheckForCard(card, vehNorm, dbRows, imeiActionMsg, imeiOnly);
     });
     actions.appendChild(checkBtn);
 
-    bar.appendChild(leftSpan);
-    bar.appendChild(actions);
+    topRow.appendChild(topLeft);
+    topRow.appendChild(actions);
+    bar.appendChild(topRow);
+
+    // Compact row per GPS unit (handles 1, 2, 3, 4+ GPS devices cleanly)
+    if (mergedRows.length > 0) {
+      const list = document.createElement('div');
+      list.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
+
+      for (const row of mergedRows) {
+        const isSelected = Boolean(
+          row.trackingCode && currentSelectedImei === row.trackingCode.toUpperCase()
+        );
+        const item = document.createElement('div');
+        item.style.cssText = row.hasTelemetry
+          ? row.isLive
+            ? 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;border-radius:6px;background:#f0fdf4;border:1px solid #86efac;'
+            : 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;border-radius:6px;background:#fef2f2;border:1px solid #fecaca;'
+          : 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;border-radius:6px;background:#ffffff;border:1px solid #e2e8f0;';
+
+        const info = document.createElement('div');
+        info.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;';
+
+        const statusTag = document.createElement('span');
+        if (row.hasTelemetry) {
+          statusTag.style.cssText = row.isLive
+            ? 'font-weight:700;color:#15803d;'
+            : 'font-weight:600;color:#dc2626;';
+          const dotChar = row.isLive ? '●' : '○';
+          const verdict = row.isLive ? 'LIVE' : 'STALE';
+          const age = row.ageText ? ` (${row.ageText})` : '';
+          statusTag.textContent = `${dotChar} ${verdict} ${row.gprsTime}${age}`;
+        } else {
+          statusTag.style.cssText = 'color:#64748b;';
+          statusTag.textContent = 'DB only';
+        }
+        info.appendChild(statusTag);
+
+        if (row.deviceName) {
+          const modelSpan = document.createElement('span');
+          modelSpan.style.cssText =
+            'font-family:monospace;font-weight:600;color:#0f172a;background:#ffffff;border:1px solid #e2e8f0;padding:1px 5px;border-radius:4px;';
+          modelSpan.textContent = row.deviceName;
+          info.appendChild(modelSpan);
+        }
+
+        if (row.modelUpdated && row.dbDeviceName) {
+          const updTag = document.createElement('span');
+          updTag.style.cssText = 'font-size:10.5px;color:#b45309;';
+          updTag.title = `Previous DB model: ${row.dbDeviceName}`;
+          updTag.textContent = '(updated)';
+          info.appendChild(updTag);
+        }
+
+        if (row.trackingCode) {
+          const imeiSpan = document.createElement('span');
+          imeiSpan.style.cssText = 'font-family:monospace;color:#334155;';
+          imeiSpan.textContent = row.trackingCode;
+          info.appendChild(imeiSpan);
+        }
+
+        item.appendChild(info);
+
+        if (row.trackingCode) {
+          const pickBtn = document.createElement('button');
+          pickBtn.type = 'button';
+          if (isSelected) {
+            pickBtn.textContent = 'Selected';
+            pickBtn.disabled = true;
+            pickBtn.style.cssText =
+              'height:22px;padding:0 8px;border-radius:4px;border:1px solid #16a34a;background:#dcfce7;color:#15803d;font-size:11px;font-weight:600;cursor:default;';
+          } else {
+            pickBtn.textContent = mergedRows.length > 1 ? 'Use This' : `Use IMEI`;
+            pickBtn.style.cssText =
+              'height:22px;padding:0 8px;border-radius:4px;border:1px solid #0f172a;background:#0f172a;color:#ffffff;font-size:11px;font-weight:500;cursor:pointer;';
+            pickBtn.addEventListener('click', () => {
+              fillCardImei(card, row.trackingCode);
+              cardAutoImei.set(card, row.trackingCode);
+              const { imeiInput } = getCardInputs(card);
+              if (imeiInput) imeiInput.dataset.gpsAutoImei = row.trackingCode;
+              renderInlineBar(card, vehNorm, dbRows, 'IMEI selected', inTouch, false, imeiOnly);
+            });
+          }
+          item.appendChild(pickBtn);
+        }
+
+        list.appendChild(item);
+      }
+
+      bar.appendChild(list);
+    }
+  };
+
+  const maybeAutoSelectBestGps = (
+    card: HTMLElement,
+    dbRows: KawardhaRecord[],
+    inTouch: InTouchLiveStatus | null
+  ): string => {
+    const currImei = getCardSelectedImei(card).trim().toUpperCase();
+    const prevAuto = (cardAutoImei.get(card) ?? '').trim().toUpperCase();
+    const canAutoFill = !currImei || (Boolean(prevAuto) && currImei === prevAuto);
+    if (!canAutoFill) return '';
+
+    const merged = mergeVehicleGpsRows(dbRows, inTouch).filter((r) => Boolean(r.trackingCode));
+    if (merged.length === 0) return '';
+
+    let pick: MergedGpsRow | undefined;
+    if (merged.length === 1) {
+      pick = merged[0];
+    } else {
+      const liveRows = merged.filter((r) => r.isLive);
+      if (liveRows.length === 1) {
+        pick = liveRows[0];
+      }
+    }
+
+    if (pick?.trackingCode) {
+      if (currImei !== pick.trackingCode.toUpperCase()) {
+        fillCardImei(card, pick.trackingCode);
+        cardAutoImei.set(card, pick.trackingCode);
+        const { imeiInput } = getCardInputs(card);
+        if (imeiInput) imeiInput.dataset.gpsAutoImei = pick.trackingCode;
+      }
+      return pick.isLive ? 'Live GPS auto-filled' : 'IMEI auto-filled';
+    }
+    return '';
   };
 
   const runInTouchCheckForCard = async (
     card: HTMLElement,
     vehNorm: string,
-    dbMatch: KawardhaRecord | undefined,
-    imeiActionMsg: string
+    dbRows: KawardhaRecord[],
+    imeiActionMsg: string,
+    imeiOnly?: string
   ) => {
-    const cached = inTouchCache.get(vehNorm);
+    const cacheKey = vehNorm || `IMEI:${imeiOnly}`;
+    const cached = inTouchCache.get(cacheKey);
     if (cached && Date.now() - cached.ts < 30000) {
-      renderInlineBar(card, vehNorm, dbMatch, imeiActionMsg, cached.data, false);
+      const autoMsg = vehNorm ? maybeAutoSelectBestGps(card, dbRows, cached.data) : '';
+      renderInlineBar(card, vehNorm, dbRows, autoMsg || imeiActionMsg, cached.data, false, imeiOnly);
       return;
     }
-    renderInlineBar(card, vehNorm, dbMatch, imeiActionMsg, null, true);
+
+    renderInlineBar(card, vehNorm, dbRows, imeiActionMsg, null, true, imeiOnly);
     try {
-      const res = await sendExtMessage<InTouchLiveStatus>({
-        type: 'CHECK_INTOUCH_STATUS',
-        vehicleNumber: vehNorm,
-      });
-      inTouchCache.set(vehNorm, { ts: Date.now(), data: res });
-      // Verify the input still holds this vehicle number before rendering
+      const currCardImei = getCardSelectedImei(card).trim();
+      const res = vehNorm
+        ? await sendExtMessage<InTouchLiveStatus>({
+            type: 'CHECK_INTOUCH_STATUS',
+            vehicleNumber: vehNorm,
+            ...(currCardImei.length >= 14 ? { imei: currCardImei } : {}),
+          })
+        : await sendExtMessage<InTouchLiveStatus>({
+            type: 'CHECK_INTOUCH_IMEI',
+            imei: imeiOnly,
+          });
+      inTouchCache.set(cacheKey, { ts: Date.now(), data: res });
+
       const { vehicleInput } = getCardInputs(card);
-      if (normalizeVehicle(vehicleInput?.value ?? '') === vehNorm) {
-        renderInlineBar(card, vehNorm, dbMatch, imeiActionMsg, res, false);
+      const stillMatchesVeh = vehNorm && normalizeVehicle(vehicleInput?.value ?? '') === vehNorm;
+      const stillMatchesImei =
+        !vehNorm && imeiOnly && getCardSelectedImei(card).trim().toUpperCase() === imeiOnly;
+
+      if (stillMatchesVeh || stillMatchesImei) {
+        const autoMsg = stillMatchesVeh ? maybeAutoSelectBestGps(card, dbRows, res) : '';
+        renderInlineBar(card, vehNorm, dbRows, autoMsg || imeiActionMsg, res, false, imeiOnly);
       }
     } catch (err) {
       renderInlineBar(
         card,
         vehNorm,
-        dbMatch,
+        dbRows,
         imeiActionMsg,
         {
           found: false,
@@ -560,14 +827,16 @@ function initCompanion() {
           ageText: '',
           isLive: false,
           message: err instanceof Error ? err.message : 'InTouch check failed',
+          candidates: [],
         },
-        false
+        false,
+        imeiOnly
       );
     }
   };
 
   const handleVehicleInputChange = (card: HTMLElement) => {
-    const { vehicleInput, imeiInput } = getCardInputs(card);
+    const { vehicleInput } = getCardInputs(card);
     if (!vehicleInput) return;
     const vehNorm = normalizeVehicle(vehicleInput.value);
 
@@ -575,44 +844,48 @@ function initCompanion() {
     if (existingTimer) window.clearTimeout(existingTimer);
 
     if (vehNorm.length < 6) {
-      renderInlineBar(card, vehNorm, undefined, '', null, false);
+      renderInlineBar(card, vehNorm, [], '', null, false);
       return;
     }
 
-    const dbMatch = findByVehicle(vehNorm);
-    let imeiActionMsg = '';
-
-    if (dbMatch?.trackingCode) {
-      const currImei = getCardSelectedImei(card);
-      const prevAuto = imeiInput?.dataset.gpsAutoImei ?? '';
-      // Auto-fill IMEI cleanly if empty or previously auto-filled by us
-      if (!currImei || (imeiInput && currImei === prevAuto)) {
-        if (currImei !== dbMatch.trackingCode) {
-          fillCardImei(card, dbMatch.trackingCode);
-          if (imeiInput) imeiInput.dataset.gpsAutoImei = dbMatch.trackingCode;
-        }
-        imeiActionMsg = 'IMEI auto-filled';
-      } else {
-        imeiActionMsg = 'DB';
-      }
-    }
-
+    const dbRows = findAllByVehicle(vehNorm);
     const cached = inTouchCache.get(vehNorm);
-    renderInlineBar(
-      card,
-      vehNorm,
-      dbMatch,
-      imeiActionMsg,
-      cached && Date.now() - cached.ts < 30000 ? cached.data : null,
-      false
-    );
+    const freshCache = cached && Date.now() - cached.ts < 30000 ? cached.data : null;
+
+    // Only auto-fill immediately before InTouch returns if there is exactly 1 DB record
+    const imeiActionMsg =
+      dbRows.length === 1 || freshCache
+        ? maybeAutoSelectBestGps(card, dbRows, freshCache)
+        : '';
+
+    renderInlineBar(card, vehNorm, dbRows, imeiActionMsg, freshCache, false);
 
     if (vehNorm.length >= 8) {
       const tid = window.setTimeout(() => {
-        void runInTouchCheckForCard(card, vehNorm, dbMatch, imeiActionMsg);
+        void runInTouchCheckForCard(card, vehNorm, dbRows, imeiActionMsg);
       }, 480);
       debounceTimers.set(card, tid);
     }
+  };
+
+  const handleImeiInputChange = (card: HTMLElement, imeiVal: string) => {
+    const cleanImei = imeiVal.trim().toUpperCase();
+    const { vehicleInput } = getCardInputs(card);
+    const vehNorm = normalizeVehicle(vehicleInput?.value ?? '');
+    if (vehNorm.length >= 6) return; // Vehicle check already includes IMEI
+
+    const existingTimer = debounceTimers.get(card);
+    if (existingTimer) window.clearTimeout(existingTimer);
+
+    if (!/^\d{15}$/.test(cleanImei)) return;
+
+    const dbRows = getMergedPool().filter(
+      (d) => d.trackingCode.trim().toUpperCase() === cleanImei
+    );
+    const tid = window.setTimeout(() => {
+      void runInTouchCheckForCard(card, '', dbRows, 'IMEI Lookup', cleanImei);
+    }, 520);
+    debounceTimers.set(card, tid);
   };
 
   // Event delegation across all Trackolet Vehicle cards (handles + Add vehicle dynamically)
@@ -626,9 +899,12 @@ function initCompanion() {
       const { vehicleInput, imeiInput } = getCardInputs(card);
       if (target === vehicleInput) {
         handleVehicleInputChange(card);
-      } else if (target === imeiInput && imeiInput.value !== imeiInput.dataset.gpsAutoImei) {
-        // User manually typed a custom IMEI (e.g. new/shifted GPS): stop treating it as auto-filled
-        delete imeiInput.dataset.gpsAutoImei;
+      } else if (target === imeiInput) {
+        if (imeiInput.value !== imeiInput.dataset.gpsAutoImei) {
+          delete imeiInput.dataset.gpsAutoImei;
+          cardAutoImei.delete(card);
+        }
+        handleImeiInputChange(card, imeiInput.value);
       }
     },
     true

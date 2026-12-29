@@ -6,6 +6,8 @@ import {
   evaluateGprsFreshness,
   normalizeVehicle,
   parseInTouchGprsTime,
+  sortInTouchCandidates,
+  type InTouchDeviceCandidate,
   type InTouchLiveStatus,
 } from './intouchFreshness';
 
@@ -70,9 +72,11 @@ function readTableForVehicle(normVehicle: string): InTouchLiveStatus | null {
   };
 
   const idxName = colIndex(['name']);
+  const idxEntityId = colIndex(['entity id']);
   const idxDevice = colIndex(['device name']);
   const idxGprsTime = colIndex(['gprs time']);
 
+  const candidates: InTouchDeviceCandidate[] = [];
   const rows = Array.from(table.querySelectorAll('tbody tr'));
   for (const tr of rows) {
     const cells = Array.from(tr.querySelectorAll('td'));
@@ -84,23 +88,42 @@ function readTableForVehicle(normVehicle: string): InTouchLiveStatus | null {
       continue;
     }
 
+    const rawEntityId = idxEntityId >= 0 ? readCellText(cells[idxEntityId]) : '';
+    const parsedEntityId = /^\d+$/.test(rawEntityId) ? Number(rawEntityId) : undefined;
     const deviceName = idxDevice >= 0 ? readCellText(cells[idxDevice]) : '';
     const gprsTime = idxGprsTime >= 0 ? readCellText(cells[idxGprsTime]) : '';
+    const dt = parseInTouchGprsTime(gprsTime);
     const { isLive, ageText } = evaluateGprsFreshness(gprsTime);
 
-    return {
-      found: true,
-      isListView: true,
-      vehicleNumber: normVehicle,
+    candidates.push({
+      entityId: parsedEntityId,
       entityName: rawName,
+      trackingCode: '',
       deviceName,
-      gprsTime,
+      gprsTime: gprsTime || 'No GPRS time',
       ageText,
       isLive,
-    };
+      gprsEpochMs: dt ? dt.getTime() : 0,
+      source: 'intouch_tab',
+    });
   }
 
-  return null;
+  if (candidates.length === 0) return null;
+
+  const sorted = sortInTouchCandidates(candidates);
+  const best = sorted[0];
+
+  return {
+    found: true,
+    isListView: true,
+    vehicleNumber: normVehicle,
+    entityName: best.entityName,
+    deviceName: best.deviceName,
+    gprsTime: best.gprsTime,
+    ageText: best.ageText,
+    isLive: best.isLive,
+    candidates: sorted,
+  };
 }
 
 let lookupQueue: Promise<unknown> = Promise.resolve();
@@ -123,6 +146,7 @@ async function performInTouchLookup(rawVehicle: string): Promise<InTouchLiveStat
       ageText: '',
       isLive: false,
       message: 'InTouch tab not in List View',
+      candidates: [],
     };
   }
 
@@ -155,6 +179,7 @@ async function performInTouchLookup(rawVehicle: string): Promise<InTouchLiveStat
     ageText: '',
     isLive: false,
     message: `${normVehicle} not found in InTouch`,
+    candidates: [],
   };
 }
 
