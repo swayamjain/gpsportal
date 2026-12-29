@@ -657,6 +657,42 @@ export async function warmInTouchCache(): Promise<void> {
 }
 
 /**
+ * Instant local search across the cached InTouch vehicle directory (28,296+ vehicles).
+ * Prioritizes exact -> prefix -> suffix (last digits like "0861") -> substring matches.
+ */
+export async function searchInTouchVehicles(
+  rawQuery: string,
+  limit = 15
+): Promise<Array<{ vehicleNumber: string; deviceCount: number }>> {
+  const q = normalizeVehicle(rawQuery);
+  if (q.length < 2) return [];
+
+  const stored = await chrome.storage.local.get(STORAGE_INTOUCH_DIRECTORY);
+  const dir = stored[STORAGE_INTOUCH_DIRECTORY] as EntityDirectoryCache | undefined;
+  if (!dir?.byNormKey) return [];
+
+  const exact: Array<{ vehicleNumber: string; deviceCount: number }> = [];
+  const prefix: Array<{ vehicleNumber: string; deviceCount: number }> = [];
+  const suffix: Array<{ vehicleNumber: string; deviceCount: number }> = [];
+  const contains: Array<{ vehicleNumber: string; deviceCount: number }> = [];
+
+  for (const [veh, val] of Object.entries(dir.byNormKey)) {
+    const deviceCount = Array.isArray(val) ? val.length : 1;
+    if (veh === q) {
+      exact.push({ vehicleNumber: veh, deviceCount });
+    } else if (veh.startsWith(q)) {
+      if (prefix.length < limit) prefix.push({ vehicleNumber: veh, deviceCount });
+    } else if (veh.endsWith(q)) {
+      if (suffix.length < limit) suffix.push({ vehicleNumber: veh, deviceCount });
+    } else if (veh.includes(q)) {
+      if (contains.length < limit) contains.push({ vehicleNumber: veh, deviceCount });
+    }
+  }
+
+  return [...exact, ...prefix, ...suffix, ...contains].slice(0, limit);
+}
+
+/**
  * Enriches an open-tab InTouch ListView lookup with IMEI / model from the local Manage Device index.
  */
 export async function enrichStatusWithDirectory(

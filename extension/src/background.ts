@@ -19,6 +19,7 @@ import {
   resolveRawInTouchCredentials,
   saveAndVerifyInTouchCredentials,
   saveInTouchCredentialsLocally,
+  searchInTouchVehicles,
   warmInTouchCache,
 } from './intouchApi';
 import type { InTouchLiveStatus } from './intouchFreshness';
@@ -43,6 +44,7 @@ export interface ExtMessage {
     | 'SYNC_SUBMISSION'
     | 'CHECK_INTOUCH_STATUS'
     | 'CHECK_INTOUCH_IMEI'
+    | 'SEARCH_VEHICLES'
     | 'GET_INTOUCH_CONFIG'
     | 'SAVE_INTOUCH_CONFIG'
     | 'REFRESH_INTOUCH_INDEX';
@@ -52,6 +54,8 @@ export interface ExtMessage {
   session?: AuthSession;
   vehicleNumber?: string;
   imei?: string;
+  query?: string;
+  limit?: number;
   submission?: Record<string, unknown>;
   millProfile?: Record<string, unknown>;
   devices?: Array<Record<string, unknown>>;
@@ -322,6 +326,10 @@ async function handleMessage(msg: ExtMessage): Promise<unknown> {
         await syncInTouchCredsWithFirestore();
       }
       return lookupImeiHeadless(msg.imei);
+    }
+
+    case 'SEARCH_VEHICLES': {
+      return searchInTouchVehicles(msg.query ?? '', msg.limit ?? 15);
     }
   }
 }

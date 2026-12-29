@@ -9,6 +9,7 @@ import {
   getCardSelectedImei,
   getVehicleEditorCards,
   normalizeVehicle,
+  setAngularInputValue,
 } from './trackoletDom';
 
 interface KawardhaRecord {
@@ -68,17 +69,35 @@ const DEFAULT_SETTINGS: Required<PortalSettingsRecord> = {
 
 function sendExtMessage<T>(payload: Record<string, unknown>): Promise<T> {
   return new Promise((resolve, reject) => {
-    chrome.runtime.sendMessage<T>(payload, (resp) => {
-      if (chrome.runtime.lastError) {
-        reject(new Error(chrome.runtime.lastError.message));
+    try {
+      if (typeof chrome === 'undefined' || !chrome.runtime?.id) {
+        reject(new Error('Extension was reloaded — refresh this Trackolet tab (F5).'));
         return;
       }
-      if (!resp?.ok) {
-        reject(new Error(resp?.error || 'Extension error'));
-        return;
+      chrome.runtime.sendMessage<T>(payload, (resp) => {
+        if (chrome.runtime.lastError) {
+          const raw = chrome.runtime.lastError.message || '';
+          if (raw.toLowerCase().includes('context invalidated')) {
+            reject(new Error('Extension was reloaded — refresh this Trackolet tab (F5).'));
+          } else {
+            reject(new Error(raw));
+          }
+          return;
+        }
+        if (!resp?.ok) {
+          reject(new Error(resp?.error || 'Extension error'));
+          return;
+        }
+        resolve(resp.data as T);
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.toLowerCase().includes('context invalidated')) {
+        reject(new Error('Extension was reloaded — refresh this Trackolet tab (F5).'));
+      } else {
+        reject(new Error(msg));
       }
-      resolve(resp.data as T);
-    });
+    }
   });
 }
 
@@ -888,6 +907,185 @@ function initCompanion() {
     debounceTimers.set(card, tid);
   };
 
+  // --- Vehicle Number Autocomplete Dropdown (Kawardha DB + 28k InTouch Vehicles) ---
+  interface VehicleSuggestion {
+    vehicleNumber: string;
+    deviceCount: number;
+    source: 'db' | 'intouch';
+  }
+
+  let acMenu: HTMLDivElement | null = null;
+  let acAnchorInput: HTMLInputElement | null = null;
+  let acAnchorCard: HTMLElement | null = null;
+  let acItems: VehicleSuggestion[] = [];
+  let acActiveIdx = -1;
+  let acReqSeq = 0;
+
+  const hideAcMenu = () => {
+    if (acMenu) acMenu.style.display = 'none';
+    acItems = [];
+    acActiveIdx = -1;
+    acAnchorInput = null;
+    acAnchorCard = null;
+  };
+
+  const ensureAcMenu = (): HTMLDivElement => {
+    if (acMenu) return acMenu;
+    acMenu = document.createElement('div');
+    acMenu.id = 'gps-portal-veh-ac';
+    acMenu.style.cssText =
+      'position:fixed;z-index:2147483646;display:none;max-height:260px;overflow-y:auto;background:#ffffff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 10px 28px rgba(0,0,0,0.16);padding:4px;font-family:"Inter","Segoe UI",system-ui,sans-serif;';
+    document.body.appendChild(acMenu);
+    return acMenu;
+  };
+
+  const positionAcMenu = (input: HTMLInputElement) => {
+    const menu = ensureAcMenu();
+    const r = input.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, r.left)}px`;
+    menu.style.top = `${r.bottom + 4}px`;
+    menu.style.width = `${Math.max(240, r.width)}px`;
+  };
+
+  const applyAcSelection = (item: VehicleSuggestion) => {
+    if (!acAnchorInput || !acAnchorCard) return;
+    const input = acAnchorInput;
+    const card = acAnchorCard;
+    hideAcMenu();
+    setAngularInputValue(input, item.vehicleNumber);
+    handleVehicleInputChange(card);
+  };
+
+  const renderAcMenu = () => {
+    const menu = ensureAcMenu();
+    if (!acAnchorInput || acItems.length === 0) {
+      menu.style.display = 'none';
+      return;
+    }
+    positionAcMenu(acAnchorInput);
+    menu.innerHTML = '';
+
+    acItems.forEach((item, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const isAct = idx === acActiveIdx;
+      btn.style.cssText = `width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border:none;border-radius:6px;background:${isAct ? '#f1f5f9' : '#ffffff'};color:#0f172a;font-size:12px;cursor:pointer;text-align:left;`;
+
+      const plate = document.createElement('span');
+      plate.style.cssText = 'font-family:"Consolas","JetBrains Mono",monospace;font-weight:600;';
+      plate.textContent = item.vehicleNumber;
+      btn.appendChild(plate);
+
+      const meta = document.createElement('span');
+      meta.style.cssText = 'display:inline-flex;align-items:center;gap:4px;font-size:10.5px;';
+      if (item.deviceCount > 1) {
+        const multiTag = document.createElement('span');
+        multiTag.style.cssText =
+          'padding:1px 5px;border-radius:4px;background:#fffbeb;border:1px solid #fde68a;color:#b45309;font-weight:600;';
+        multiTag.textContent = `${item.deviceCount} GPS`;
+        meta.appendChild(multiTag);
+      }
+      const srcTag = document.createElement('span');
+      srcTag.style.cssText =
+        item.source === 'db'
+          ? 'padding:1px 5px;border-radius:4px;background:#ecfdf5;border:1px solid #a7f3d0;color:#047857;'
+          : 'padding:1px 5px;border-radius:4px;background:#f8fafc;border:1px solid #e2e8f0;color:#64748b;';
+      srcTag.textContent = item.source === 'db' ? 'DB' : 'InTouch';
+      meta.appendChild(srcTag);
+      btn.appendChild(meta);
+
+      btn.addEventListener('mouseenter', () => {
+        acActiveIdx = idx;
+        renderAcMenu();
+      });
+      btn.addEventListener('mousedown', (ev) => {
+        ev.preventDefault();
+        applyAcSelection(item);
+      });
+      menu.appendChild(btn);
+    });
+
+    menu.style.display = 'block';
+  };
+
+  const buildLocalDbSuggestions = (normQ: string): VehicleSuggestion[] => {
+    const counts = new Map<string, number>();
+    for (const rec of getMergedPool()) {
+      const v = normalizeVehicle(rec.vehicleNumber);
+      if (!v) continue;
+      counts.set(v, (counts.get(v) ?? 0) + 1);
+    }
+    const exact: VehicleSuggestion[] = [];
+    const prefix: VehicleSuggestion[] = [];
+    const suffix: VehicleSuggestion[] = [];
+    const contains: VehicleSuggestion[] = [];
+    for (const [veh, deviceCount] of counts.entries()) {
+      const entry: VehicleSuggestion = { vehicleNumber: veh, deviceCount, source: 'db' };
+      if (veh === normQ) exact.push(entry);
+      else if (veh.startsWith(normQ)) prefix.push(entry);
+      else if (veh.endsWith(normQ)) suffix.push(entry);
+      else if (veh.includes(normQ)) contains.push(entry);
+    }
+    return [...exact, ...prefix, ...suffix, ...contains].slice(0, 10);
+  };
+
+  const updateVehicleAutocomplete = (card: HTMLElement, input: HTMLInputElement) => {
+    const q = normalizeVehicle(input.value);
+    if (q.length < 2) {
+      hideAcMenu();
+      return;
+    }
+
+    acAnchorInput = input;
+    acAnchorCard = card;
+    const mySeq = ++acReqSeq;
+
+    const localList = buildLocalDbSuggestions(q);
+    // Hide menu if the only match is already the exact typed plate
+    if (localList.length === 1 && localList[0].vehicleNumber === q) {
+      acItems = [];
+      renderAcMenu();
+    } else {
+      acItems = localList.slice(0, 12);
+      acActiveIdx = acItems.length > 0 ? 0 : -1;
+      renderAcMenu();
+    }
+
+    void sendExtMessage<Array<{ vehicleNumber: string; deviceCount: number }>>({
+      type: 'SEARCH_VEHICLES',
+      query: q,
+      limit: 12,
+    })
+      .then((remoteList) => {
+        if (mySeq !== acReqSeq || acAnchorInput !== input) return;
+        const merged = new Map<string, VehicleSuggestion>();
+        for (const l of localList) merged.set(l.vehicleNumber, l);
+        for (const r of remoteList ?? []) {
+          const existing = merged.get(r.vehicleNumber);
+          if (existing) {
+            existing.deviceCount = Math.max(existing.deviceCount, r.deviceCount);
+          } else {
+            merged.set(r.vehicleNumber, {
+              vehicleNumber: r.vehicleNumber,
+              deviceCount: r.deviceCount,
+              source: 'intouch',
+            });
+          }
+        }
+        const finalItems = Array.from(merged.values()).slice(0, 12);
+        if (finalItems.length === 1 && finalItems[0].vehicleNumber === q) {
+          hideAcMenu();
+          return;
+        }
+        acItems = finalItems;
+        acActiveIdx = acItems.length > 0 ? 0 : -1;
+        renderAcMenu();
+      })
+      .catch(() => {
+        // ignore if extension reloaded or index not warmed yet
+      });
+  };
+
   // Event delegation across all Trackolet Vehicle cards (handles + Add vehicle dynamically)
   document.addEventListener(
     'input',
@@ -898,6 +1096,7 @@ function initCompanion() {
       if (!card) return;
       const { vehicleInput, imeiInput } = getCardInputs(card);
       if (target === vehicleInput) {
+        updateVehicleAutocomplete(card, vehicleInput);
         handleVehicleInputChange(card);
       } else if (target === imeiInput) {
         if (imeiInput.value !== imeiInput.dataset.gpsAutoImei) {
@@ -909,6 +1108,55 @@ function initCompanion() {
     },
     true
   );
+
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (!acMenu || acMenu.style.display !== 'block' || acItems.length === 0) return;
+      if (e.target !== acAnchorInput) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        acActiveIdx = (acActiveIdx + 1) % acItems.length;
+        renderAcMenu();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        acActiveIdx = (acActiveIdx - 1 + acItems.length) % acItems.length;
+        renderAcMenu();
+      } else if (e.key === 'Enter' && acActiveIdx >= 0 && acItems[acActiveIdx]) {
+        e.preventDefault();
+        e.stopPropagation();
+        applyAcSelection(acItems[acActiveIdx]);
+      } else if (e.key === 'Escape') {
+        hideAcMenu();
+      }
+    },
+    true
+  );
+
+  document.addEventListener(
+    'focusout',
+    (e) => {
+      if (e.target === acAnchorInput) {
+        window.setTimeout(hideAcMenu, 140);
+      }
+    },
+    true
+  );
+
+  window.addEventListener(
+    'scroll',
+    () => {
+      if (acMenu?.style.display === 'block' && acAnchorInput) {
+        positionAcMenu(acAnchorInput);
+      }
+    },
+    true
+  );
+  window.addEventListener('resize', () => {
+    if (acMenu?.style.display === 'block' && acAnchorInput) {
+      positionAcMenu(acAnchorInput);
+    }
+  });
 
   // Also scan existing vehicle cards when page loads/re-renders
   const scanExistingCards = () => {
@@ -1276,18 +1524,27 @@ function initCompanion() {
 
   btnLhClear.addEventListener('click', (e) => clearCustomLetterhead(e));
 
-  // Allow dropping a letterhead image on the dropzone OR anywhere on the extension drawer
+  // Allow dropping a letterhead image (file OR dragged data URL from GPS Portal) on dropzone OR drawer
+  const hasDroppablePayload = (dt: DataTransfer | null): boolean => {
+    if (!dt) return false;
+    return (
+      dt.types.includes('Files') ||
+      dt.types.includes('text/uri-list') ||
+      dt.types.includes('text/plain')
+    );
+  };
+
   for (const targetZone of [lhDrop, drawer]) {
     targetZone.addEventListener('dragenter', (ev) => {
       const e = ev as DragEvent;
-      if (e.dataTransfer?.types.includes('Files')) {
+      if (hasDroppablePayload(e.dataTransfer)) {
         e.preventDefault();
         lhDrop.classList.add('dragover');
       }
     });
     targetZone.addEventListener('dragover', (ev) => {
       const e = ev as DragEvent;
-      if (e.dataTransfer?.types.includes('Files')) {
+      if (hasDroppablePayload(e.dataTransfer)) {
         e.preventDefault();
         if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
         lhDrop.classList.add('dragover');
@@ -1301,11 +1558,29 @@ function initCompanion() {
     targetZone.addEventListener('drop', (ev) => {
       const e = ev as DragEvent;
       const file = e.dataTransfer?.files?.[0];
-      if (!file) return;
-      e.preventDefault();
-      e.stopPropagation();
-      lhDrop.classList.remove('dragover');
-      void applyLetterheadFile(file);
+      if (file) {
+        e.preventDefault();
+        e.stopPropagation();
+        lhDrop.classList.remove('dragover');
+        void applyLetterheadFile(file);
+        return;
+      }
+      const uriRaw =
+        e.dataTransfer?.getData('text/uri-list') ||
+        e.dataTransfer?.getData('text/plain') ||
+        '';
+      const trimmed = uriRaw.trim();
+      if (trimmed.startsWith('data:image/')) {
+        e.preventDefault();
+        e.stopPropagation();
+        lhDrop.classList.remove('dragover');
+        void fetch(trimmed)
+          .then((r) => r.blob())
+          .then((blob) =>
+            applyLetterheadFile(new File([blob], 'letterhead.png', { type: blob.type || 'image/png' }))
+          )
+          .catch(() => showStatus('Could not read dropped image.', 'err'));
+      }
     });
   }
 
