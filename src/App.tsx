@@ -663,6 +663,10 @@ export function App() {
                 onSelectWindow={setSelectedBatchWindow}
                 onOpenBatchPrintPreview={openBatchPrintPreview}
                 onMarkBatchSent={handleMarkBatchSent}
+                onUpdateStatus={handleUpdateSubmissionStatus}
+                onUpdatePayment={handleUpdateSubmissionPayment}
+                onSaveSubmission={handleSaveSubmission}
+                onDeleteSubmission={handleDeleteSubmission}
               />
             )}
 

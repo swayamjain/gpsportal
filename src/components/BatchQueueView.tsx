@@ -1,8 +1,40 @@
 import * as React from 'react';
-import { Printer, Copy, Check, CheckCircle2, Lock, Clock } from 'lucide-react';
-import { Badge, Button, Modal, SegmentedOptionButton } from '@/components/ui/primitives';
-import type { FlattenedBatchRow, PortalSettings, Submission } from '@/types/dispatch';
-import { formatTimeShort, getLocalDateKey } from '@/lib/utils';
+import {
+  Printer,
+  Copy,
+  Check,
+  CheckCircle2,
+  Lock,
+  Clock,
+  Pencil,
+  RotateCcw,
+  Plus,
+  Trash2,
+} from 'lucide-react';
+import {
+  Badge,
+  Button,
+  FieldLabel,
+  Input,
+  Modal,
+  SegmentedOptionButton,
+} from '@/components/ui/primitives';
+import type {
+  FlattenedBatchRow,
+  KawardhaDeviceRecord,
+  PaymentStatus,
+  PortalSettings,
+  Submission,
+  SubmissionStatus,
+  VehicleRow,
+} from '@/types/dispatch';
+import {
+  createUuid,
+  formatCurrencyINR,
+  formatTimeShort,
+  getLocalDateKey,
+  normalizeVehicleNumber,
+} from '@/lib/utils';
 
 interface BatchQueueViewProps {
   submissions: Submission[];
@@ -14,6 +46,13 @@ interface BatchQueueViewProps {
     rows: FlattenedBatchRow[]
   ) => void;
   onMarkBatchSent: (submissionIds: string[]) => Promise<void>;
+  onUpdateStatus: (id: string, status: SubmissionStatus) => Promise<void>;
+  onUpdatePayment: (id: string, paymentStatus: PaymentStatus) => Promise<void>;
+  onSaveSubmission: (
+    submission: Submission,
+    deviceUpdates: KawardhaDeviceRecord[]
+  ) => Promise<void>;
+  onDeleteSubmission: (id: string) => Promise<void>;
 }
 
 export function BatchQueueView({
@@ -22,12 +61,31 @@ export function BatchQueueView({
   onSelectWindow,
   onOpenBatchPrintPreview,
   onMarkBatchSent,
+  onUpdateStatus,
+  onUpdatePayment,
+  onSaveSubmission,
+  onDeleteSubmission,
 }: BatchQueueViewProps) {
   const [dateFilter, setDateFilter] = React.useState<'today' | 'all'>('today');
   const [includeSent, setIncludeSent] = React.useState(true);
   const [copied, setCopied] = React.useState(false);
   const [confirmSendOpen, setConfirmSendOpen] = React.useState(false);
   const [markingSent, setMarkingSent] = React.useState(false);
+  const [busySubId, setBusySubId] = React.useState<string | null>(null);
+
+  // Edit Batch Submission modal state
+  const [editingSub, setEditingSub] = React.useState<Submission | null>(null);
+  const [editCustomerName, setEditCustomerName] = React.useState('');
+  const [editWhatsapp, setEditWhatsapp] = React.useState('');
+  const [editBatchWindow, setEditBatchWindow] = React.useState<'batch_1_2pm' | 'batch_2_6pm'>(
+    'batch_1_2pm'
+  );
+  const [editStatus, setEditStatus] = React.useState<SubmissionStatus>('pending');
+  const [editPayment, setEditPayment] = React.useState<PaymentStatus>('unpaid');
+  const [editVehicles, setEditVehicles] = React.useState<VehicleRow[]>([]);
+  const [editError, setEditError] = React.useState<string | null>(null);
+  const [savingEdit, setSavingEdit] = React.useState(false);
+  const [confirmDeleteEdit, setConfirmDeleteEdit] = React.useState(false);
 
   const todayKey = getLocalDateKey(new Date());
 
@@ -63,6 +121,12 @@ export function BatchQueueView({
         .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()),
     [truckSubmissionsForFilter, selectedWindow]
   );
+
+  const submissionById = React.useMemo(() => {
+    const map = new Map<string, Submission>();
+    for (const s of submissions) map.set(s.id, s);
+    return map;
+  }, [submissions]);
 
   const flattenedRows = React.useMemo<FlattenedBatchRow[]>(() => {
     const out: FlattenedBatchRow[] = [];
@@ -120,6 +184,122 @@ export function BatchQueueView({
       setConfirmSendOpen(false);
     } finally {
       setMarkingSent(false);
+    }
+  };
+
+  const handleToggleRowStatus = async (submissionId: string, currentStatus: SubmissionStatus) => {
+    setBusySubId(submissionId);
+    try {
+      const next: SubmissionStatus = currentStatus === 'sent' ? 'pending' : 'sent';
+      await onUpdateStatus(submissionId, next);
+    } finally {
+      setBusySubId(null);
+    }
+  };
+
+  const handleToggleRowPayment = async (
+    submissionId: string,
+    currentPayment: PaymentStatus | undefined
+  ) => {
+    setBusySubId(submissionId);
+    try {
+      const next: PaymentStatus = currentPayment === 'paid' ? 'unpaid' : 'paid';
+      await onUpdatePayment(submissionId, next);
+    } finally {
+      setBusySubId(null);
+    }
+  };
+
+  const openEditModal = (submissionId: string) => {
+    const sub = submissionById.get(submissionId);
+    if (!sub) return;
+    setEditingSub(sub);
+    setEditCustomerName(sub.customerName);
+    setEditWhatsapp(sub.whatsappNumber);
+    setEditBatchWindow(sub.batchWindow === 'batch_2_6pm' ? 'batch_2_6pm' : 'batch_1_2pm');
+    setEditStatus(sub.status);
+    setEditPayment(sub.paymentStatus === 'paid' ? 'paid' : 'unpaid');
+    setEditVehicles(sub.vehicles.map((v) => ({ ...v })));
+    setEditError(null);
+    setConfirmDeleteEdit(false);
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingSub) return;
+    setEditError(null);
+
+    const cleanedVehicles = editVehicles
+      .map((v) => ({
+        id: v.id || createUuid(),
+        vehicleNumber: normalizeVehicleNumber(v.vehicleNumber),
+        serialNumber: v.serialNumber.trim().toUpperCase(),
+        deviceName: v.deviceName.trim(),
+      }))
+      .filter((v) => v.vehicleNumber || v.serialNumber || v.deviceName);
+
+    if (cleanedVehicles.length === 0) {
+      setEditError('Keep at least one vehicle in the submission (or delete it).');
+      return;
+    }
+
+    const incomplete = cleanedVehicles.find((v) => !v.vehicleNumber || !v.serialNumber);
+    if (incomplete) {
+      setEditError('Every vehicle row needs both a Vehicle Number and Serial / IMEI.');
+      return;
+    }
+
+    const cleanPhone = editWhatsapp.replace(/\D/g, '').slice(-10);
+    if (cleanPhone && cleanPhone.length !== 10) {
+      setEditError('Mobile number must be 10 digits (or leave blank).');
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const updated: Submission = {
+      ...editingSub,
+      customerName: editCustomerName.trim() || 'Truck Owner',
+      whatsappNumber: cleanPhone,
+      batchWindow: editBatchWindow,
+      status: editStatus,
+      paymentStatus: editPayment,
+      ...(editPayment === 'paid' && !editingSub.paidAt ? { paidAt: nowIso } : {}),
+      vehicles: cleanedVehicles,
+      totalAmount: cleanedVehicles.length * editingSub.ratePerVehicle,
+    };
+
+    const deviceUpdates: KawardhaDeviceRecord[] = cleanedVehicles.map((v) => ({
+      id: v.id,
+      vehicleNumber: v.vehicleNumber,
+      entityName: `${v.vehicleNumber}_KAWARDHA`,
+      deviceName: v.deviceName,
+      deviceType: 'GPS',
+      trackingCode: v.serialNumber,
+      expiryDate: '',
+      isActive: true,
+      updatedAt: nowIso,
+    }));
+
+    setSavingEdit(true);
+    try {
+      await onSaveSubmission(updated, deviceUpdates);
+      setEditingSub(null);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Failed to save batch changes.');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleDeleteEditingSub = async () => {
+    if (!editingSub) return;
+    setSavingEdit(true);
+    try {
+      await onDeleteSubmission(editingSub.id);
+      setEditingSub(null);
+      setConfirmDeleteEdit(false);
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -200,7 +380,9 @@ export function BatchQueueView({
           <span className="font-semibold text-[var(--text-primary)]">
             {flattenedRows.length} vehicle{flattenedRows.length === 1 ? '' : 's'}
           </span>
-          <span className="text-[var(--text-muted)]">across {activeSubmissions.length} submission{activeSubmissions.length === 1 ? '' : 's'}</span>
+          <span className="text-[var(--text-muted)]">
+            across {activeSubmissions.length} submission{activeSubmissions.length === 1 ? '' : 's'}
+          </span>
           <span className="inline-flex items-center gap-1 text-[12px] text-[var(--status-pending)]">
             <Lock className="w-3 h-3" strokeWidth={1.75} />
             Internal Name column is automatically stripped when printing
@@ -265,7 +447,7 @@ export function BatchQueueView({
             <table className="w-full border-collapse text-left text-[13px]">
               <thead>
                 <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-sunken)] text-[12px] font-medium text-[var(--text-muted)]">
-                  <th className="py-2.5 px-3 w-12 text-center">#</th>
+                  <th className="py-2.5 px-3 w-10 text-center">#</th>
                   <th className="py-2.5 px-3">Vehicle Number</th>
                   <th className="py-2.5 px-3">Serial / IMEI</th>
                   <th className="py-2.5 px-3">Device Name</th>
@@ -276,62 +458,101 @@ export function BatchQueueView({
                     </span>
                   </th>
                   <th className="py-2.5 px-3">Time</th>
-                  <th className="py-2.5 px-3 text-right">Status</th>
+                  <th className="py-2.5 px-3 text-right">Status &amp; Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-hairline)]">
-                {flattenedRows.map((row) => (
-                  <tr
-                    key={row.vehicleId}
-                    className="hover:bg-[var(--bg-raised)] transition-colors"
-                  >
-                    <td className="py-2.5 px-3 text-center font-mono-tabular text-[var(--text-muted)]">
-                      {row.serialIndex}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono-tabular font-medium text-[var(--text-primary)]">
-                      {row.vehicleNumber}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono-tabular text-[var(--text-secondary)]">
-                      {row.serialNumber}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono-tabular text-[var(--text-secondary)]">
-                      {row.deviceName}
-                    </td>
-                    <td className="py-2.5 px-3 text-[var(--text-secondary)]">
-                      <div>{row.internalCustomerName}</div>
-                      {row.whatsappNumber && (
-                        <div className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
-                          +91 {row.whatsappNumber}
-                        </div>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono-tabular text-[12px] text-[var(--text-muted)] whitespace-nowrap">
-                      {formatTimeShort(row.createdAt)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        {row.paymentStatus === 'unpaid' && (
-                          <Badge variant="pending">Unpaid</Badge>
+                {flattenedRows.map((row) => {
+                  const isBusy = busySubId === row.submissionId;
+                  const isSent = row.status === 'sent';
+                  return (
+                    <tr
+                      key={row.vehicleId}
+                      className="hover:bg-[var(--bg-raised)] transition-colors"
+                    >
+                      <td className="py-2.5 px-3 text-center font-mono-tabular text-[var(--text-muted)]">
+                        {row.serialIndex}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono-tabular font-medium text-[var(--text-primary)] whitespace-nowrap">
+                        {row.vehicleNumber}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono-tabular text-[var(--text-secondary)] whitespace-nowrap">
+                        {row.serialNumber}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono-tabular text-[var(--text-secondary)] whitespace-nowrap">
+                        {row.deviceName}
+                      </td>
+                      <td className="py-2.5 px-3 text-[var(--text-secondary)]">
+                        <div>{row.internalCustomerName}</div>
+                        {row.whatsappNumber && (
+                          <div className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                            +91 {row.whatsappNumber}
+                          </div>
                         )}
-                        <Badge
-                          variant={
-                            row.status === 'sent'
-                              ? 'active'
-                              : row.status === 'printed'
-                                ? 'neutral'
-                                : 'pending'
-                          }
-                        >
-                          {row.status === 'sent'
-                            ? 'Sent'
-                            : row.status === 'printed'
-                              ? 'Printed'
-                              : 'Pending'}
-                        </Badge>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono-tabular text-[12px] text-[var(--text-muted)] whitespace-nowrap">
+                        {formatTimeShort(row.createdAt)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            title="Toggle Paid / Unpaid"
+                            onClick={() => handleToggleRowPayment(row.submissionId, row.paymentStatus)}
+                            className="cursor-pointer disabled:opacity-50"
+                          >
+                            <Badge variant={row.paymentStatus === 'paid' ? 'active' : 'pending'}>
+                              {row.paymentStatus === 'paid' ? 'Paid' : 'Unpaid'}
+                            </Badge>
+                          </button>
+
+                          <Badge
+                            variant={
+                              isSent
+                                ? 'active'
+                                : row.status === 'printed'
+                                  ? 'neutral'
+                                  : 'pending'
+                            }
+                          >
+                            {isSent ? 'Sent' : row.status === 'printed' ? 'Printed' : 'Pending'}
+                          </Badge>
+
+                          <Button
+                            size="sm"
+                            variant={isSent ? 'ghost' : 'secondary'}
+                            disabled={isBusy}
+                            title={isSent ? 'Move back to Pending' : 'Mark this submission as Sent'}
+                            onClick={() => handleToggleRowStatus(row.submissionId, row.status)}
+                          >
+                            {isSent ? (
+                              <>
+                                <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                Mark Pending
+                              </>
+                            ) : (
+                              <>
+                                <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                Mark Sent
+                              </>
+                            )}
+                          </Button>
+
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            aria-label={`Edit ${row.vehicleNumber}`}
+                            title="Edit submission / move batch / vehicles"
+                            onClick={() => openEditModal(row.submissionId)}
+                          >
+                            <Pencil className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.75} />
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -355,6 +576,231 @@ export function BatchQueueView({
             {markingSent ? 'Updating...' : 'Confirm Mark Sent'}
           </Button>
         </div>
+      </Modal>
+
+      {/* Edit Batch Submission Modal */}
+      <Modal
+        open={Boolean(editingSub)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setEditingSub(null);
+            setConfirmDeleteEdit(false);
+          }
+        }}
+        title="Edit Batch Submission"
+        description="Edit vehicles, move between Batch 1 & Batch 2, or change Sent / Pending and Paid / Unpaid status."
+        maxWidthClass="max-w-2xl"
+      >
+        {editingSub && (
+          <form onSubmit={handleSaveEdit} className="space-y-4">
+            {editError && (
+              <div className="rounded-[6px] border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3 py-2 text-[12px] text-[var(--status-danger)]">
+                {editError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <FieldLabel htmlFor="edit-batch-name">Internal Customer Name</FieldLabel>
+                <Input
+                  id="edit-batch-name"
+                  value={editCustomerName}
+                  onChange={(e) => setEditCustomerName(e.target.value)}
+                  placeholder="Truck Owner"
+                />
+              </div>
+              <div>
+                <FieldLabel htmlFor="edit-batch-phone">Mobile (optional)</FieldLabel>
+                <Input
+                  id="edit-batch-phone"
+                  mono
+                  value={editWhatsapp}
+                  onChange={(e) => setEditWhatsapp(e.target.value)}
+                  placeholder="10-digit number"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <FieldLabel htmlFor="edit-batch-window">Batch Window</FieldLabel>
+                <select
+                  id="edit-batch-window"
+                  value={editBatchWindow}
+                  onChange={(e) =>
+                    setEditBatchWindow(e.target.value as 'batch_1_2pm' | 'batch_2_6pm')
+                  }
+                  className="w-full h-9 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[13px] text-[var(--text-primary)]"
+                >
+                  <option value="batch_1_2pm">Batch 1 (Up to 2:00 PM)</option>
+                  <option value="batch_2_6pm">Batch 2 (2:00 – 6:00 PM)</option>
+                </select>
+              </div>
+              <div>
+                <FieldLabel htmlFor="edit-batch-status">Dispatch Status</FieldLabel>
+                <select
+                  id="edit-batch-status"
+                  value={editStatus}
+                  onChange={(e) => setEditStatus(e.target.value as SubmissionStatus)}
+                  className="w-full h-9 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[13px] text-[var(--text-primary)]"
+                >
+                  <option value="pending">Pending</option>
+                  <option value="printed">Printed</option>
+                  <option value="sent">Sent</option>
+                </select>
+              </div>
+              <div>
+                <FieldLabel htmlFor="edit-batch-payment">Payment Status</FieldLabel>
+                <select
+                  id="edit-batch-payment"
+                  value={editPayment}
+                  onChange={(e) => setEditPayment(e.target.value as PaymentStatus)}
+                  className="w-full h-9 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[13px] text-[var(--text-primary)]"
+                >
+                  <option value="unpaid">Unpaid</option>
+                  <option value="paid">Paid</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Editable Vehicle Rows */}
+            <div className="rounded-[8px] border border-[var(--border-hairline)] overflow-hidden">
+              <div className="flex items-center justify-between px-3 py-2 bg-[var(--bg-sunken)] border-b border-[var(--border-hairline)]">
+                <span className="text-[12px] font-semibold text-[var(--text-primary)]">
+                  Vehicles ({editVehicles.length}) ·{' '}
+                  <span className="font-mono-tabular">
+                    {formatCurrencyINR(editVehicles.length * editingSub.ratePerVehicle)}
+                  </span>
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    setEditVehicles((prev) => [
+                      ...prev,
+                      { id: createUuid(), vehicleNumber: '', serialNumber: '', deviceName: '' },
+                    ])
+                  }
+                >
+                  <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  Add Vehicle
+                </Button>
+              </div>
+              <div className="divide-y divide-[var(--border-hairline)] max-h-[260px] overflow-y-auto">
+                {editVehicles.map((v, idx) => (
+                  <div
+                    key={v.id}
+                    className="grid grid-cols-1 sm:grid-cols-[1fr_1.2fr_1fr_auto] gap-2 p-2.5 items-center"
+                  >
+                    <Input
+                      mono
+                      aria-label={`Vehicle number ${idx + 1}`}
+                      value={v.vehicleNumber}
+                      placeholder="CG09B0861"
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setEditVehicles((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, vehicleNumber: val } : row))
+                        );
+                      }}
+                    />
+                    <Input
+                      mono
+                      aria-label={`Serial IMEI ${idx + 1}`}
+                      value={v.serialNumber}
+                      placeholder="15-digit IMEI"
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setEditVehicles((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, serialNumber: val } : row))
+                        );
+                      }}
+                    />
+                    <Input
+                      mono
+                      aria-label={`Device name ${idx + 1}`}
+                      value={v.deviceName}
+                      placeholder="Device Name"
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setEditVehicles((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, deviceName: val } : row))
+                        );
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      disabled={editVehicles.length <= 1}
+                      aria-label={`Remove vehicle ${idx + 1}`}
+                      onClick={() =>
+                        setEditVehicles((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                    >
+                      <Trash2
+                        className="w-4 h-4 text-[var(--text-muted)] hover:text-[var(--status-danger)]"
+                        strokeWidth={1.75}
+                      />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-hairline)]">
+              {confirmDeleteEdit ? (
+                <div className="inline-flex items-center gap-2">
+                  <span className="text-[12px] text-[var(--status-danger)]">Delete this entry?</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="danger"
+                    disabled={savingEdit}
+                    onClick={handleDeleteEditingSub}
+                  >
+                    Confirm Delete
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setConfirmDeleteEdit(false)}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setConfirmDeleteEdit(true)}
+                >
+                  <Trash2 className="w-3.5 h-3.5 text-[var(--status-danger)]" strokeWidth={1.75} />
+                  Delete Entry
+                </Button>
+              )}
+
+              <div className="inline-flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    setEditingSub(null);
+                    setConfirmDeleteEdit(false);
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" variant="primary" disabled={savingEdit}>
+                  {savingEdit ? 'Saving...' : 'Save Changes'}
+                </Button>
+              </div>
+            </div>
+          </form>
+        )}
       </Modal>
     </div>
   );
