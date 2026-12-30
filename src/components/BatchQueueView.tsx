@@ -47,7 +47,11 @@ interface BatchQueueViewProps {
   ) => void;
   onMarkBatchSent: (submissionIds: string[]) => Promise<void>;
   onUpdateStatus: (id: string, status: SubmissionStatus) => Promise<void>;
-  onUpdatePayment: (id: string, paymentStatus: PaymentStatus) => Promise<void>;
+  onUpdateVehiclePayment: (
+    submissionId: string,
+    vehicleId: string,
+    paymentStatus: PaymentStatus
+  ) => Promise<void>;
   onSaveSubmission: (
     submission: Submission,
     deviceUpdates: KawardhaDeviceRecord[]
@@ -62,7 +66,7 @@ export function BatchQueueView({
   onOpenBatchPrintPreview,
   onMarkBatchSent,
   onUpdateStatus,
-  onUpdatePayment,
+  onUpdateVehiclePayment,
   onSaveSubmission,
   onDeleteSubmission,
 }: BatchQueueViewProps) {
@@ -132,6 +136,7 @@ export function BatchQueueView({
     const out: FlattenedBatchRow[] = [];
     let serial = 1;
     for (const sub of activeSubmissions) {
+      const fallbackPay = sub.paymentStatus ?? 'unpaid';
       for (const v of sub.vehicles) {
         out.push({
           serialIndex: serial++,
@@ -143,7 +148,7 @@ export function BatchQueueView({
           internalCustomerName: sub.customerName,
           whatsappNumber: sub.whatsappNumber,
           status: sub.status,
-          paymentStatus: sub.paymentStatus,
+          paymentStatus: v.paymentStatus ?? fallbackPay,
           createdAt: sub.createdAt,
         });
       }
@@ -199,12 +204,13 @@ export function BatchQueueView({
 
   const handleToggleRowPayment = async (
     submissionId: string,
+    vehicleId: string,
     currentPayment: PaymentStatus | undefined
   ) => {
-    setBusySubId(submissionId);
+    setBusySubId(vehicleId);
     try {
       const next: PaymentStatus = currentPayment === 'paid' ? 'unpaid' : 'paid';
-      await onUpdatePayment(submissionId, next);
+      await onUpdateVehiclePayment(submissionId, vehicleId, next);
     } finally {
       setBusySubId(null);
     }
@@ -213,13 +219,14 @@ export function BatchQueueView({
   const openEditModal = (submissionId: string) => {
     const sub = submissionById.get(submissionId);
     if (!sub) return;
+    const basePay = sub.paymentStatus === 'paid' ? 'paid' : 'unpaid';
     setEditingSub(sub);
     setEditCustomerName(sub.customerName);
     setEditWhatsapp(sub.whatsappNumber);
     setEditBatchWindow(sub.batchWindow === 'batch_2_6pm' ? 'batch_2_6pm' : 'batch_1_2pm');
     setEditStatus(sub.status);
-    setEditPayment(sub.paymentStatus === 'paid' ? 'paid' : 'unpaid');
-    setEditVehicles(sub.vehicles.map((v) => ({ ...v })));
+    setEditPayment(basePay);
+    setEditVehicles(sub.vehicles.map((v) => ({ ...v, paymentStatus: v.paymentStatus ?? basePay })));
     setEditError(null);
     setConfirmDeleteEdit(false);
   };
@@ -235,6 +242,7 @@ export function BatchQueueView({
         vehicleNumber: normalizeVehicleNumber(v.vehicleNumber),
         serialNumber: v.serialNumber.trim().toUpperCase(),
         deviceName: v.deviceName.trim(),
+        paymentStatus: v.paymentStatus ?? editPayment,
       }))
       .filter((v) => v.vehicleNumber || v.serialNumber || v.deviceName);
 
@@ -255,6 +263,8 @@ export function BatchQueueView({
       return;
     }
 
+    const allPaid = cleanedVehicles.every((v) => v.paymentStatus === 'paid');
+    const summaryPayment: PaymentStatus = allPaid ? 'paid' : 'unpaid';
     const nowIso = new Date().toISOString();
     const updated: Submission = {
       ...editingSub,
@@ -262,8 +272,8 @@ export function BatchQueueView({
       whatsappNumber: cleanPhone,
       batchWindow: editBatchWindow,
       status: editStatus,
-      paymentStatus: editPayment,
-      ...(editPayment === 'paid' && !editingSub.paidAt ? { paidAt: nowIso } : {}),
+      paymentStatus: summaryPayment,
+      ...(summaryPayment === 'paid' && !editingSub.paidAt ? { paidAt: nowIso } : {}),
       vehicles: cleanedVehicles,
       totalAmount: cleanedVehicles.length * editingSub.ratePerVehicle,
     };
@@ -463,7 +473,7 @@ export function BatchQueueView({
               </thead>
               <tbody className="divide-y divide-[var(--border-hairline)]">
                 {flattenedRows.map((row) => {
-                  const isBusy = busySubId === row.submissionId;
+                  const isBusy = busySubId === row.submissionId || busySubId === row.vehicleId;
                   const isSent = row.status === 'sent';
                   return (
                     <tr
@@ -498,8 +508,14 @@ export function BatchQueueView({
                           <button
                             type="button"
                             disabled={isBusy}
-                            title="Toggle Paid / Unpaid"
-                            onClick={() => handleToggleRowPayment(row.submissionId, row.paymentStatus)}
+                            title="Toggle Paid / Unpaid for this vehicle"
+                            onClick={() =>
+                              handleToggleRowPayment(
+                                row.submissionId,
+                                row.vehicleId,
+                                row.paymentStatus
+                              )
+                            }
                             className="cursor-pointer disabled:opacity-50"
                           >
                             <Badge variant={row.paymentStatus === 'paid' ? 'active' : 'pending'}>
@@ -650,15 +666,19 @@ export function BatchQueueView({
                 </select>
               </div>
               <div>
-                <FieldLabel htmlFor="edit-batch-payment">Payment Status</FieldLabel>
+                <FieldLabel htmlFor="edit-batch-payment">Set All Vehicles Pay</FieldLabel>
                 <select
                   id="edit-batch-payment"
                   value={editPayment}
-                  onChange={(e) => setEditPayment(e.target.value as PaymentStatus)}
+                  onChange={(e) => {
+                    const nextPay = e.target.value as PaymentStatus;
+                    setEditPayment(nextPay);
+                    setEditVehicles((prev) => prev.map((v) => ({ ...v, paymentStatus: nextPay })));
+                  }}
                   className="w-full h-9 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[13px] text-[var(--text-primary)]"
                 >
-                  <option value="unpaid">Unpaid</option>
-                  <option value="paid">Paid</option>
+                  <option value="unpaid">All Unpaid</option>
+                  <option value="paid">All Paid</option>
                 </select>
               </div>
             </div>
@@ -691,7 +711,7 @@ export function BatchQueueView({
                 {editVehicles.map((v, idx) => (
                   <div
                     key={v.id}
-                    className="grid grid-cols-1 sm:grid-cols-[1fr_1.2fr_1fr_auto] gap-2 p-2.5 items-center"
+                    className="grid grid-cols-1 sm:grid-cols-[1fr_1.1fr_0.9fr_auto_auto] gap-2 p-2.5 items-center"
                   >
                     <Input
                       mono
@@ -729,6 +749,27 @@ export function BatchQueueView({
                         );
                       }}
                     />
+                    <button
+                      type="button"
+                      title="Toggle Paid / Unpaid for this vehicle"
+                      onClick={() =>
+                        setEditVehicles((prev) =>
+                          prev.map((row, i) =>
+                            i === idx
+                              ? {
+                                  ...row,
+                                  paymentStatus: row.paymentStatus === 'paid' ? 'unpaid' : 'paid',
+                                }
+                              : row
+                          )
+                        )
+                      }
+                      className="cursor-pointer"
+                    >
+                      <Badge variant={v.paymentStatus === 'paid' ? 'active' : 'pending'}>
+                        {v.paymentStatus === 'paid' ? 'Paid' : 'Unpaid'}
+                      </Badge>
+                    </button>
                     <Button
                       type="button"
                       size="icon"

@@ -234,13 +234,47 @@ export function App() {
   };
 
   const handleUpdateSubmissionPayment = async (id: string, paymentStatus: PaymentStatus) => {
-    await activeStore.updateSubmissionPayment(id, paymentStatus);
+    const existing = submissions.find((s) => s.id === id);
     const paidAt = paymentStatus === 'paid' ? new Date().toISOString() : undefined;
+    if (existing) {
+      const updated: Submission = {
+        ...existing,
+        paymentStatus,
+        ...(paidAt ? { paidAt } : {}),
+        vehicles: existing.vehicles.map((v) => ({ ...v, paymentStatus })),
+      };
+      await activeStore.saveSubmission(updated);
+      setSubmissions((prev) => prev.map((s) => (s.id === id ? updated : s)));
+      return;
+    }
+    await activeStore.updateSubmissionPayment(id, paymentStatus);
     setSubmissions((prev) =>
       prev.map((s) =>
         s.id === id ? { ...s, paymentStatus, ...(paidAt ? { paidAt } : {}) } : s
       )
     );
+  };
+
+  const handleUpdateVehiclePayment = async (
+    submissionId: string,
+    vehicleId: string,
+    paymentStatus: PaymentStatus
+  ) => {
+    const existing = submissions.find((s) => s.id === submissionId);
+    if (!existing) return;
+    const basePay = existing.paymentStatus ?? 'unpaid';
+    const nextVehicles = existing.vehicles.map((v) =>
+      v.id === vehicleId ? { ...v, paymentStatus } : { ...v, paymentStatus: v.paymentStatus ?? basePay }
+    );
+    const allPaid = nextVehicles.every((v) => v.paymentStatus === 'paid');
+    const updated: Submission = {
+      ...existing,
+      vehicles: nextVehicles,
+      paymentStatus: allPaid ? 'paid' : 'unpaid',
+      ...(allPaid && !existing.paidAt ? { paidAt: new Date().toISOString() } : {}),
+    };
+    await activeStore.saveSubmission(updated);
+    setSubmissions((prev) => prev.map((s) => (s.id === submissionId ? updated : s)));
   };
 
   const handleMarkBatchSent = async (submissionIds: string[]) => {
@@ -254,6 +288,13 @@ export function App() {
   const handleDeleteSubmission = async (id: string) => {
     await activeStore.deleteSubmission(id);
     setSubmissions((prev) => prev.filter((s) => s.id !== id));
+  };
+
+  const handleDeleteDuplicateSubmissions = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    await Promise.all(ids.map((id) => activeStore.deleteSubmission(id)));
+    const idSet = new Set(ids);
+    setSubmissions((prev) => prev.filter((s) => !idSet.has(s.id)));
   };
 
   const handleSaveSettings = async (next: PortalSettings) => {
@@ -664,7 +705,7 @@ export function App() {
                 onOpenBatchPrintPreview={openBatchPrintPreview}
                 onMarkBatchSent={handleMarkBatchSent}
                 onUpdateStatus={handleUpdateSubmissionStatus}
-                onUpdatePayment={handleUpdateSubmissionPayment}
+                onUpdateVehiclePayment={handleUpdateVehiclePayment}
                 onSaveSubmission={handleSaveSubmission}
                 onDeleteSubmission={handleDeleteSubmission}
               />
@@ -677,6 +718,7 @@ export function App() {
                 onOpenPrintPreview={(sub) => openSubmissionPrintPreview(sub)}
                 onUpdateStatus={handleUpdateSubmissionStatus}
                 onUpdatePayment={handleUpdateSubmissionPayment}
+                onUpdateVehiclePayment={handleUpdateVehiclePayment}
                 onDeleteSubmission={handleDeleteSubmission}
               />
             )}
@@ -684,6 +726,7 @@ export function App() {
             {activeTab === 'settings' && (
               <MillProfilesAndSettingsView
                 mills={mills}
+                submissions={submissions}
                 settings={settings}
                 intouchCreds={intouchCreds}
                 onSaveIntouchCreds={firebaseEnabled ? handleSaveIntouchCreds : undefined}
@@ -697,6 +740,7 @@ export function App() {
                   setMillModalOpen(true);
                 }}
                 onDeleteMill={handleDeleteMillProfile}
+                onDeleteDuplicateSubmissions={handleDeleteDuplicateSubmissions}
                 onSaveSettings={handleSaveSettings}
                 onExportBackup={handleExportBackup}
                 onImportBackup={handleImportBackup}

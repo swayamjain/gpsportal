@@ -18,8 +18,8 @@ import {
   Modal,
 } from '@/components/ui/primitives';
 import { LetterheadUploader } from '@/components/LetterheadUploader';
-import type { MillProfile, PortalSettings } from '@/types/dispatch';
-import { formatCurrencyINR } from '@/lib/utils';
+import type { MillProfile, PortalSettings, Submission } from '@/types/dispatch';
+import { formatCurrencyINR, formatDateShort, formatTimeShort, getLocalDateKey, normalizeVehicleNumber } from '@/lib/utils';
 import { DEFAULT_SETTINGS } from '@/services/storageService';
 import type { IntouchCloudCredentials } from '@/services/firebaseStore';
 import {
@@ -28,6 +28,7 @@ import {
 
 interface MillProfilesAndSettingsViewProps {
   mills: MillProfile[];
+  submissions: Submission[];
   settings: PortalSettings;
   intouchCreds?: IntouchCloudCredentials | null;
   onSaveIntouchCreds?: (username: string, password: string) => Promise<void>;
@@ -35,6 +36,7 @@ interface MillProfilesAndSettingsViewProps {
   onAddMill: () => void;
   onEditMill: (mill: MillProfile) => void;
   onDeleteMill: (id: string) => Promise<void>;
+  onDeleteDuplicateSubmissions: (ids: string[]) => Promise<void>;
   onSaveSettings: (settings: PortalSettings) => Promise<void>;
   onExportBackup: () => Promise<void>;
   onImportBackup: (jsonText: string) => Promise<{ mills: number; submissions: number }>;
@@ -46,6 +48,7 @@ interface MillProfilesAndSettingsViewProps {
 
 export function MillProfilesAndSettingsView({
   mills,
+  submissions,
   settings,
   intouchCreds,
   onSaveIntouchCreds,
@@ -53,6 +56,7 @@ export function MillProfilesAndSettingsView({
   onAddMill,
   onEditMill,
   onDeleteMill,
+  onDeleteDuplicateSubmissions,
   onSaveSettings,
   onExportBackup,
   onImportBackup,
@@ -64,7 +68,48 @@ export function MillProfilesAndSettingsView({
   const [draft, setDraft] = React.useState<PortalSettings>(settings);
   const [savedNotice, setSavedNotice] = React.useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = React.useState(false);
+  const [cleanupModalOpen, setCleanupModalOpen] = React.useState(false);
+  const [cleaningDupes, setCleaningDupes] = React.useState(false);
   const [backupNotice, setBackupNotice] = React.useState<string | null>(null);
+
+  // Conservative duplicate finder: exact same date + category + batchWindow + millerId + sorted vehicle set
+  const duplicatePlan = React.useMemo(() => {
+    const groups = new Map<string, Submission[]>();
+    for (const sub of submissions) {
+      const vehKey = [...new Set(sub.vehicles.map((v) => normalizeVehicleNumber(v.vehicleNumber)))]
+        .filter(Boolean)
+        .sort()
+        .join(',');
+      if (!vehKey) continue;
+      const key = `${getLocalDateKey(sub.createdAt)}|${sub.category}|${sub.batchWindow}|${(sub.millerId || '').trim().toUpperCase()}|${vehKey}`;
+      const list = groups.get(key) ?? [];
+      list.push(sub);
+      groups.set(key, list);
+    }
+
+    const toDelete: Submission[] = [];
+    for (const list of groups.values()) {
+      if (list.length < 2) continue;
+      const score = (s: Submission) => {
+        const paidCnt = s.vehicles.filter((v) => (v.paymentStatus ?? s.paymentStatus) === 'paid').length;
+        return [
+          s.status === 'sent' ? 1 : 0,
+          paidCnt,
+          new Date(s.createdAt).getTime(),
+        ];
+      };
+      const sorted = [...list].sort((a, b) => {
+        const sa = score(a);
+        const sb = score(b);
+        if (sa[0] !== sb[0]) return sb[0] - sa[0];
+        if (sa[1] !== sb[1]) return sb[1] - sa[1];
+        return sb[2] - sa[2];
+      });
+      // Keep sorted[0], mark the rest as exact duplicates
+      toDelete.push(...sorted.slice(1));
+    }
+    return toDelete;
+  }, [submissions]);
   const [itUser, setItUser] = React.useState(intouchCreds?.username ?? '');
   const [itPass, setItPass] = React.useState(intouchCreds?.password ?? '');
   const [itSavedNotice, setItSavedNotice] = React.useState(false);
@@ -455,6 +500,17 @@ export function MillProfilesAndSettingsView({
                 }}
               />
             </label>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={duplicatePlan.length === 0}
+              onClick={() => setCleanupModalOpen(true)}
+            >
+              <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+              {duplicatePlan.length > 0
+                ? `Clean Duplicates (${duplicatePlan.length})`
+                : 'No Duplicates Found'}
+            </Button>
             <Button size="sm" variant="secondary" onClick={onLoadDemoData}>
               Load Demo Entries
             </Button>
@@ -469,6 +525,54 @@ export function MillProfilesAndSettingsView({
           </div>
         )}
       </section>
+
+      <Modal
+        open={cleanupModalOpen}
+        onOpenChange={setCleanupModalOpen}
+        title="Clean Up Exact Duplicate Submissions"
+        description={`Found ${duplicatePlan.length} exact duplicate entr${duplicatePlan.length === 1 ? 'y' : 'ies'} (same date, category, batch window, Miller ID, and vehicle list). The newest/most-complete copy of each group is kept.`}
+        maxWidthClass="max-w-xl"
+      >
+        <div className="space-y-4">
+          <div className="max-h-[260px] overflow-y-auto divide-y divide-[var(--border-hairline)] rounded-[8px] border border-[var(--border-hairline)]">
+            {duplicatePlan.map((sub) => (
+              <div key={sub.id} className="px-3 py-2 text-[12px] flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="font-medium text-[var(--text-primary)] truncate">
+                    {sub.customerName} · {sub.vehicles.map((v) => v.vehicleNumber).join(', ')}
+                  </div>
+                  <div className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                    {formatDateShort(sub.createdAt)} · {formatTimeShort(sub.createdAt)} · {sub.status} · {sub.paymentStatus ?? 'unpaid'}
+                  </div>
+                </div>
+                <Badge variant="pending">Will remove</Badge>
+              </div>
+            ))}
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setCleanupModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              disabled={cleaningDupes || duplicatePlan.length === 0}
+              onClick={async () => {
+                setCleaningDupes(true);
+                try {
+                  const count = duplicatePlan.length;
+                  await onDeleteDuplicateSubmissions(duplicatePlan.map((d) => d.id));
+                  setCleanupModalOpen(false);
+                  setBackupNotice(`Removed ${count} exact duplicate submission(s).`);
+                } finally {
+                  setCleaningDupes(false);
+                }
+              }}
+            >
+              {cleaningDupes ? 'Cleaning...' : `Remove ${duplicatePlan.length} Duplicate(s)`}
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       <Modal
         open={confirmClearOpen}

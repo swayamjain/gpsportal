@@ -40,6 +40,8 @@ export interface VehicleRow {
   vehicleNumber: string;
   serialNumber: string;
   deviceName: string;
+  /** Optional per-vehicle payment status (falls back to Submission.paymentStatus for legacy rows) */
+  paymentStatus?: PaymentStatus;
 }
 
 export interface Submission {

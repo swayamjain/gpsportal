@@ -50,6 +50,7 @@ interface DrawerVehicle {
   vehicleNumber: string;
   serialNumber: string;
   deviceName: string;
+  paymentStatus: 'paid' | 'unpaid';
 }
 
 const BASE_DEVICES = kawardhaBaseRaw as KawardhaRecord[];
@@ -298,6 +299,7 @@ function initCompanion() {
         </div>
         <div style="display:flex;gap:4px;">
           <button type="button" id="btn-read" class="btn btn-sm">Read Form</button>
+          <button type="button" id="btn-clear" class="btn btn-sm" title="Clear extension form">Clear</button>
           <button type="button" id="btn-close" class="btn btn-sm">Hide</button>
         </div>
       </div>
@@ -369,9 +371,10 @@ function initCompanion() {
           <span>Rate: <strong id="sum-rate">₹150</strong></span>
           <span>Total: <strong id="sum-total">₹0</strong></span>
         </div>
+        <button type="button" id="btn-sync-marked" class="btn hidden" style="background:#171717;color:#ffffff;border-color:transparent;">Attach &amp; Sync (As Marked)</button>
         <div class="row2">
-          <button type="button" id="btn-unpaid" class="btn btn-unpaid">Unpaid · Attach & Sync</button>
-          <button type="button" id="btn-paid" class="btn btn-paid">Paid · Attach & Sync</button>
+          <button type="button" id="btn-unpaid" class="btn btn-unpaid">Unpaid · Attach &amp; Sync</button>
+          <button type="button" id="btn-paid" class="btn btn-paid">Paid · Attach &amp; Sync</button>
         </div>
         <button type="button" id="btn-dl" class="btn">Download Letterhead PNG Only</button>
       </div>
@@ -384,6 +387,7 @@ function initCompanion() {
   const dragHdr = shadow.getElementById('ext-drag-hdr') as HTMLDivElement;
   const authBadge = shadow.getElementById('auth-badge') as HTMLSpanElement;
   const btnRead = shadow.getElementById('btn-read') as HTMLButtonElement;
+  const btnClear = shadow.getElementById('btn-clear') as HTMLButtonElement;
   const btnClose = shadow.getElementById('btn-close') as HTMLButtonElement;
   const inpCat = shadow.getElementById('inp-cat') as HTMLSelectElement;
   const inpMillerId = shadow.getElementById('inp-miller-id') as HTMLInputElement;
@@ -401,6 +405,7 @@ function initCompanion() {
   const extMsg = shadow.getElementById('ext-msg') as HTMLDivElement;
   const sumRate = shadow.getElementById('sum-rate') as HTMLElement;
   const sumTotal = shadow.getElementById('sum-total') as HTMLElement;
+  const btnSyncMarked = shadow.getElementById('btn-sync-marked') as HTMLButtonElement;
   const btnUnpaid = shadow.getElementById('btn-unpaid') as HTMLButtonElement;
   const btnPaid = shadow.getElementById('btn-paid') as HTMLButtonElement;
   const btnDl = shadow.getElementById('btn-dl') as HTMLButtonElement;
@@ -411,6 +416,8 @@ function initCompanion() {
   let settings: Required<PortalSettingsRecord> = { ...DEFAULT_SETTINGS };
   let customUploadedImage = '';
   let drawerVehicles: DrawerVehicle[] = [];
+  /** Reused across repeated Attach & Sync clicks on the same form so Firestore updates instead of duplicating. */
+  let activeSubmissionId: string | null = null;
 
   // Cache InTouch lookups for 30s per normalized vehicle or IMEI key
   const inTouchCache = new Map<string, { ts: number; data: InTouchLiveStatus }>();
@@ -1185,6 +1192,15 @@ function initCompanion() {
     sumRate.textContent = `₹${rate}`;
     sumTotal.textContent = `₹${total}`;
     vehCount.textContent = String(drawerVehicles.length);
+
+    const paidCnt = drawerVehicles.filter((v) => v.paymentStatus === 'paid').length;
+    const unpaidCnt = drawerVehicles.length - paidCnt;
+    if (drawerVehicles.length > 1 && paidCnt > 0 && unpaidCnt > 0) {
+      btnSyncMarked.classList.remove('hidden');
+      btnSyncMarked.textContent = `Attach & Sync (${paidCnt} Paid · ${unpaidCnt} Unpaid)`;
+    } else {
+      btnSyncMarked.classList.add('hidden');
+    }
   };
 
   const renderVehicles = () => {
@@ -1196,12 +1212,13 @@ function initCompanion() {
       return;
     }
     drawerVehicles.forEach((v, idx) => {
+      const isPaid = v.paymentStatus === 'paid';
       const item = document.createElement('div');
       item.className = 'veh-item';
       item.innerHTML = `
-        <div class="veh-meta">
+        <div class="veh-meta" style="align-items:center;gap:6px;">
           <span>#${idx + 1} ${v.vehicleNumber || '-'}</span>
-          <span>${v.serialNumber ? 'IMEI ready' : 'Enter IMEI'}</span>
+          <button type="button" class="pay-pill" data-idx="${idx}" style="height:20px;padding:0 7px;border-radius:4px;font-size:10.5px;font-weight:600;cursor:pointer;border:1px solid ${isPaid ? '#4ade80' : '#fde68a'};background:${isPaid ? '#dcfce7' : '#fffbeb'};color:${isPaid ? '#15803d' : '#b45309'};">${isPaid ? 'Paid' : 'Unpaid'}</button>
         </div>
         <div>
           <input data-idx="${idx}" class="inp mono imei-inp" value="${v.serialNumber.replace(/"/g, '&quot;')}" placeholder="15-digit IMEI" />
@@ -1210,8 +1227,14 @@ function initCompanion() {
           <input data-idx="${idx}" class="inp mono dev-inp" value="${v.deviceName.replace(/"/g, '&quot;')}" placeholder="Device Name" />
         </div>
       `;
+      const payBtn = item.querySelector('.pay-pill') as HTMLButtonElement;
       const imeiInp = item.querySelector('.imei-inp') as HTMLInputElement;
       const devInput = item.querySelector('.dev-inp') as HTMLInputElement;
+      payBtn.addEventListener('click', () => {
+        drawerVehicles[idx].paymentStatus =
+          drawerVehicles[idx].paymentStatus === 'paid' ? 'unpaid' : 'paid';
+        renderVehicles();
+      });
       imeiInp.addEventListener('input', () => {
         const clean = imeiInp.value.trim();
         drawerVehicles[idx].serialNumber = clean;
@@ -1253,12 +1276,24 @@ function initCompanion() {
       inpPhone.value = matchedMill.defaultWhatsapp;
     }
 
+    // Preserve per-vehicle Paid/Unpaid toggles when re-reading the same form
+    const prevPayByKey = new Map<string, 'paid' | 'unpaid'>();
+    for (const prev of drawerVehicles) {
+      if (prev.vehicleNumber) prevPayByKey.set(`V:${prev.vehicleNumber}`, prev.paymentStatus);
+      if (prev.serialNumber) prevPayByKey.set(`I:${prev.serialNumber}`, prev.paymentStatus);
+    }
+
     drawerVehicles = extracted.vehicles.map((ev) => {
       const resolvedImei = ev.imei || findByVehicle(ev.vehicleNumber)?.trackingCode || '';
+      const keptPay =
+        prevPayByKey.get(`I:${resolvedImei}`) ??
+        prevPayByKey.get(`V:${ev.vehicleNumber}`) ??
+        'unpaid';
       return {
         vehicleNumber: ev.vehicleNumber,
         serialNumber: resolvedImei,
         deviceName: lookupDeviceName(resolvedImei, ev.vehicleNumber),
+        paymentStatus: keptPay,
       };
     });
     renderVehicles();
@@ -1340,7 +1375,7 @@ function initCompanion() {
     });
   };
 
-  const handleAttachAndSync = async (paymentStatus: 'paid' | 'unpaid') => {
+  const handleAttachAndSync = async (mode: 'paid' | 'unpaid' | 'keep') => {
     clearStatus();
     if (drawerVehicles.length === 0) {
       syncFromTrackoletDom();
@@ -1356,8 +1391,14 @@ function initCompanion() {
       return;
     }
 
+    if (mode === 'paid' || mode === 'unpaid') {
+      drawerVehicles = drawerVehicles.map((v) => ({ ...v, paymentStatus: mode }));
+      renderVehicles();
+    }
+
     btnPaid.disabled = true;
     btnUnpaid.disabled = true;
+    btnSyncMarked.disabled = true;
 
     try {
       const pngBlob = await generatePng();
@@ -1411,7 +1452,17 @@ function initCompanion() {
         vehicleNumber: v.vehicleNumber,
         serialNumber: v.serialNumber,
         deviceName: v.deviceName || '-',
+        paymentStatus: v.paymentStatus,
       }));
+
+      const allPaid = vehiclesWithIds.every((v) => v.paymentStatus === 'paid');
+      const paidCnt = vehiclesWithIds.filter((v) => v.paymentStatus === 'paid').length;
+      const summaryPayment: 'paid' | 'unpaid' = allPaid ? 'paid' : 'unpaid';
+
+      // Reuse the same submission ID when re-clicking Attach & Sync on the same form (prevents duplicates!)
+      const isUpdate = Boolean(activeSubmissionId);
+      const submissionId = activeSubmissionId ?? createUuid();
+      activeSubmissionId = submissionId;
 
       const batchWindow =
         category === 'rice_miller'
@@ -1421,7 +1472,7 @@ function initCompanion() {
             : 'batch_2_6pm';
 
       const submissionPayload: Record<string, unknown> = {
-        id: createUuid(),
+        id: submissionId,
         category,
         customerName: partyName,
         whatsappNumber: phone,
@@ -1432,8 +1483,8 @@ function initCompanion() {
         totalAmount: vehiclesWithIds.length * rate,
         batchWindow,
         status: 'sent',
-        paymentStatus,
-        ...(paymentStatus === 'paid' ? { paidAt: nowIso } : {}),
+        paymentStatus: summaryPayment,
+        ...(allPaid ? { paidAt: nowIso } : {}),
         createdAt: nowIso,
         vehicles: vehiclesWithIds,
       };
@@ -1459,10 +1510,17 @@ function initCompanion() {
 
       customDevices = [...(devicePayloads as KawardhaRecord[]), ...customDevices];
 
+      const paySummary =
+        paidCnt === vehiclesWithIds.length
+          ? 'ALL PAID'
+          : paidCnt === 0
+            ? 'UNPAID'
+            : `${paidCnt}/${vehiclesWithIds.length} PAID`;
+
       showStatus(
         attached
-          ? `Attached letterhead to Trackolet & saved (${paymentStatus.toUpperCase()}) to your database!`
-          : `Saved (${paymentStatus.toUpperCase()}) to database, but Trackolet file box wasn't found — click Download PNG.`,
+          ? `${isUpdate ? 'Updated existing entry' : 'Saved'} (${paySummary}) & attached letterhead!`
+          : `${isUpdate ? 'Updated existing entry' : 'Saved'} (${paySummary}) — click Download PNG if needed.`,
         attached ? 'ok' : 'err'
       );
     } catch (err) {
@@ -1470,7 +1528,20 @@ function initCompanion() {
     } finally {
       btnPaid.disabled = false;
       btnUnpaid.disabled = false;
+      btnSyncMarked.disabled = false;
     }
+  };
+
+  const resetDrawerForm = (notice?: string) => {
+    inpMillerId.value = '';
+    inpName.value = '';
+    inpPhone.value = '';
+    drawerVehicles = [];
+    activeSubmissionId = null;
+    clearCustomLetterhead();
+    renderVehicles();
+    if (notice) showStatus(notice, 'ok');
+    else clearStatus();
   };
 
   pill.addEventListener('click', () => {
@@ -1486,7 +1557,25 @@ function initCompanion() {
   });
 
   btnRead.addEventListener('click', syncFromTrackoletDom);
+  btnClear.addEventListener('click', () => resetDrawerForm('Cleared for next entry.'));
   inpCat.addEventListener('change', updateTotals);
+
+  // Auto-clear extension drawer shortly after user clicks Trackolet's "Send to admin" button
+  document.addEventListener(
+    'click',
+    (e) => {
+      const target = e.target as HTMLElement | null;
+      const btn = target?.closest('button');
+      if (!btn || host.contains(btn)) return;
+      const label = (btn.textContent ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+      if (label === 'send to admin') {
+        window.setTimeout(() => {
+          resetDrawerForm('Sent to admin — form cleared for next entry.');
+        }, 700);
+      }
+    },
+    true
+  );
 
   const applyLetterheadFile = async (file: File) => {
     if (!file.type.startsWith('image/')) {
@@ -1622,6 +1711,7 @@ function initCompanion() {
   dragHdr.addEventListener('pointerup', stopCardDrag);
   dragHdr.addEventListener('pointercancel', stopCardDrag);
 
+  btnSyncMarked.addEventListener('click', () => void handleAttachAndSync('keep'));
   btnUnpaid.addEventListener('click', () => void handleAttachAndSync('unpaid'));
   btnPaid.addEventListener('click', () => void handleAttachAndSync('paid'));
 

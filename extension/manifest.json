@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Markfed GPS · Trackolet Companion",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "Multi-GPS live picker & Manage Device index from InTouch (GPRS Time ±30m), auto-fills Trackolet IMEI, attaches DMO letterhead PNG, and syncs recharged vehicles via your GPS Portal login.",
   "permissions": ["storage", "tabs", "scripting", "declarativeNetRequestWithHostAccess"],
   "host_permissions": [

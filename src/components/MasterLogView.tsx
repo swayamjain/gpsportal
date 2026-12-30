@@ -33,6 +33,11 @@ interface MasterLogViewProps {
   onOpenPrintPreview: (submission: Submission) => void;
   onUpdateStatus: (id: string, status: SubmissionStatus) => Promise<void>;
   onUpdatePayment: (id: string, paymentStatus: PaymentStatus) => Promise<void>;
+  onUpdateVehiclePayment: (
+    submissionId: string,
+    vehicleId: string,
+    paymentStatus: PaymentStatus
+  ) => Promise<void>;
   onDeleteSubmission: (id: string) => Promise<void>;
 }
 
@@ -42,6 +47,7 @@ export function MasterLogView({
   onOpenPrintPreview,
   onUpdateStatus,
   onUpdatePayment,
+  onUpdateVehiclePayment,
   onDeleteSubmission,
 }: MasterLogViewProps) {
   const [query, setQuery] = React.useState('');
@@ -181,7 +187,12 @@ export function MasterLogView({
                   ? millDisplay || sub.customerName
                   : sub.customerName;
               const isExpanded = expandedIds.has(sub.id);
-              const payState = sub.paymentStatus ?? 'unpaid';
+              const fallbackPay = sub.paymentStatus ?? 'unpaid';
+              const paidCount = sub.vehicles.filter(
+                (v) => (v.paymentStatus ?? fallbackPay) === 'paid'
+              ).length;
+              const isAllPaid = sub.vehicles.length > 0 && paidCount === sub.vehicles.length;
+              const isPartialPaid = paidCount > 0 && paidCount < sub.vehicles.length;
 
               return (
                 <div key={sub.id}>
@@ -222,8 +233,12 @@ export function MasterLogView({
                               {sub.millerId}
                             </Badge>
                           )}
-                          <Badge variant={payState === 'paid' ? 'active' : 'pending'}>
-                            {payState === 'paid' ? 'Paid' : 'Unpaid'}
+                          <Badge variant={isAllPaid ? 'active' : 'pending'}>
+                            {isAllPaid
+                              ? 'Paid'
+                              : isPartialPaid
+                                ? `Paid ${paidCount}/${sub.vehicles.length}`
+                                : 'Unpaid'}
                           </Badge>
                           <Badge
                             variant={
@@ -284,7 +299,7 @@ export function MasterLogView({
                         </a>
                       )}
 
-                      {payState === 'unpaid' && (
+                      {!isAllPaid && (
                         <Button
                           size="sm"
                           variant="secondary"
@@ -292,7 +307,7 @@ export function MasterLogView({
                           className="border-[var(--status-active-border)] text-[var(--status-active)] hover:bg-[var(--status-active-bg)]"
                         >
                           <IndianRupee className="w-3.5 h-3.5" strokeWidth={1.75} />
-                          Mark Paid
+                          {isPartialPaid ? 'Mark All Paid' : 'Mark Paid'}
                         </Button>
                       )}
 
@@ -331,26 +346,48 @@ export function MasterLogView({
                               <th className="py-1.5 pr-3 w-10">#</th>
                               <th className="py-1.5 pr-4">Vehicle Number</th>
                               <th className="py-1.5 pr-4">Serial / IMEI</th>
-                              <th className="py-1.5">Device Name</th>
+                              <th className="py-1.5 pr-4">Device Name</th>
+                              <th className="py-1.5 text-right">Payment</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[var(--border-hairline)]">
-                            {sub.vehicles.map((v, idx) => (
-                              <tr key={v.id}>
-                                <td className="py-1.5 pr-3 font-mono-tabular text-[var(--text-muted)]">
-                                  {idx + 1}
-                                </td>
-                                <td className="py-1.5 pr-4 font-mono-tabular font-medium text-[var(--text-primary)]">
-                                  {v.vehicleNumber}
-                                </td>
-                                <td className="py-1.5 pr-4 font-mono-tabular text-[var(--text-secondary)]">
-                                  {v.serialNumber}
-                                </td>
-                                <td className="py-1.5 font-mono-tabular text-[var(--text-secondary)]">
-                                  {v.deviceName}
-                                </td>
-                              </tr>
-                            ))}
+                            {sub.vehicles.map((v, idx) => {
+                              const vPay = v.paymentStatus ?? fallbackPay;
+                              return (
+                                <tr key={v.id}>
+                                  <td className="py-1.5 pr-3 font-mono-tabular text-[var(--text-muted)]">
+                                    {idx + 1}
+                                  </td>
+                                  <td className="py-1.5 pr-4 font-mono-tabular font-medium text-[var(--text-primary)]">
+                                    {v.vehicleNumber}
+                                  </td>
+                                  <td className="py-1.5 pr-4 font-mono-tabular text-[var(--text-secondary)]">
+                                    {v.serialNumber}
+                                  </td>
+                                  <td className="py-1.5 pr-4 font-mono-tabular text-[var(--text-secondary)]">
+                                    {v.deviceName}
+                                  </td>
+                                  <td className="py-1.5 text-right">
+                                    <button
+                                      type="button"
+                                      title="Toggle Paid / Unpaid for this vehicle"
+                                      onClick={() =>
+                                        void onUpdateVehiclePayment(
+                                          sub.id,
+                                          v.id,
+                                          vPay === 'paid' ? 'unpaid' : 'paid'
+                                        )
+                                      }
+                                      className="cursor-pointer"
+                                    >
+                                      <Badge variant={vPay === 'paid' ? 'active' : 'pending'}>
+                                        {vPay === 'paid' ? 'Paid' : 'Unpaid'}
+                                      </Badge>
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>
